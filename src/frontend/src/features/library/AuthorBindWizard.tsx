@@ -137,13 +137,13 @@ export function AuthorBindWizard({
 
   const body = (
     <>
-      <div className="section-h">
-        {tr('作者信息', 'Author profile')}
-      </div>
-      <p style={{ fontSize: 13, color: 'var(--text-2)', margin: '8px 0 16px', lineHeight: 1.6 }}>
+      <h2 style={{ margin: 0, fontSize: 'var(--fs-title)', fontWeight: 600, color: 'var(--text)' }}>
+        {tr('你发表论文时用的名字', 'The name you publish under')}
+      </h2>
+      <p style={{ fontSize: 'var(--fs-body)', color: 'var(--text-2)', margin: '6px 0 16px', lineHeight: 1.6 }}>
         {tr(
-          '用于每天找出你发表的论文。',
-          'Used to find your publications each day.',
+          '填好后，每天会按这些名字找出你新发表的论文，等你确认。',
+          'Each day, new papers under these names show up here for you to confirm.',
         )}
       </p>
 
@@ -184,9 +184,6 @@ export function AuthorBindWizard({
       <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--border)' }}>{body}</div>
     );
   }
-  return (
-    <div className="card card-pad" style={{ maxWidth: 680 }}>
-      {body}
-    </div>
-  );
+  // 放在我的文献库的内容卡里：不再套一层卡片，一列表单居中
+  return <div style={{ maxWidth: 560, margin: '0 auto', padding: '8px 0' }}>{body}</div>;
 }

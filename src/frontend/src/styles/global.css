@@ -1727,21 +1727,6 @@ input[type="range"] { accent-color: var(--accent); cursor: pointer; }
 /* ============================================================
    主区变窄时（多半是 PolarisBuddy 拉开了，而不是窗口变小）
    ============================================================ */
-@container mainarea (max-width: 1180px) {
-  /* 文献工作台的标签栏：主区变窄时只让标签条在剩余宽度里横向滚动，
-     右侧操作（添加论文、导出等）不进滚动区、不收缩，始终完整可见。 */
-  .literature-workspace-tabs { flex-wrap: nowrap; min-width: 0; }
-  .literature-workspace-tabs > :not(.segmented) { flex-shrink: 0; }
-  .literature-workspace-tabs .segmented::-webkit-scrollbar { display: none; }
-  .literature-workspace-tabs .segmented {
-    flex: 0 1 auto; min-width: 0; max-width: 100%; overflow-x: auto;
-    -webkit-overflow-scrolling: touch; scrollbar-width: none;
-  }
-  .literature-workspace-tabs .segmented > button {
-    flex-shrink: 0; white-space: nowrap;
-  }
-}
-
 @container mainarea (max-width: 900px) {
   /* 研究进度：判据是主区宽度——820px 窗口下主区只剩 ~520px，按视口的 768 断点不触发，
      6 张阶段卡会横向溢出被裁掉。与上面窄屏那条同样改 3 列网格 */

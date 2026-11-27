@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Icon } from '../../components/ui/Icon';
-import { Segmented } from '../../components/ui/Segmented';
-import { EmptyState } from '../../components/ui/EmptyState';
+import { DotsMenu } from '../../components/ui/DotsMenu';
+import { EmptyState, LoadingState } from '../../components/ui/EmptyState';
 import { ConfirmModal } from '../../components/ui/ConfirmModal';
 import { citationExportItems, ExportDropdown } from '../../components/ui/ExportDropdown';
 import { toast } from '../../components/ui/Toast';
@@ -19,6 +20,8 @@ import { fmtRelative } from '../../lib/format';
 import { tr } from '../../lib/i18n';
 import { PaperRow, shortAuthors } from '../shared/PaperRow';
 import '../libraries/papersHome.css';
+import '../../app/DirectionNav.css';
+import '../wiki/workbench.css';
 import {
   AdvancedPanel,
   AdvancedToggle,
@@ -41,12 +44,10 @@ import { TrashModal, type TrashItemView } from '../shared/TrashModal';
 import { entrySnapshot, LibraryDetailPane, pubSnapshot } from './LibraryDetailPane';
 
 /* ============================================================
-   /library — 我的文献库：
-   我的收藏+浏览记录+我发表的等 tab（回收站是列表
-   底部操作行里的弹窗入口，与实验室文献库 / 相关研究一致）；
-   双栏主从布局对齐文献追踪（Stage 00）的论文库：
-   左栏列表（搜索/排序/分页/行操作），右栏选中条目的详情
-   （活体论文展示 wiki，快照条目展示元数据 + 外链）。
+   /library — 我的文献库。和文献库页同一个骨架：页头（标题、一行数量、
+   添加论文 + ⋯）+ 下划线页签（收藏 / 最近读过 / 来自每日新论文 / 问答 /
+   我发表的，?tab= 记在地址里），下面一张卡：左边列表，右边详情；
+   窄屏一次只看一边。回收站和清空记录在 ⋯ 里。
    我发表的未填署名信息时表单占满整卡，填好后同样双栏。
    ============================================================ */
 
@@ -56,9 +57,14 @@ const SEMANTIC_SIZE = 50;
 // 回收站弹窗一次拉这么多条（不分页，超出的在弹窗里提示总数）
 const TRASH_SIZE = 100;
 
-/** 页面级 tab：库内两个 tab（收藏 / 浏览记录）+「我赞过的」+「文献对话」+「我发表的」。
-    回收站不再是 tab，改成列表底部操作行里的弹窗。 */
+/** 页面级 tab：收藏 / 最近读过（同一套列表端点）+ 来自每日新论文 + 问答 + 我发表的。 */
 type PageTab = 'saved' | 'history' | 'liked' | 'publications' | 'chat';
+const PAGE_TABS: readonly PageTab[] = ['saved', 'history', 'liked', 'chat', 'publications'];
+
+/** 地址里的 ?tab= → 页签；认不出的落到收藏。 */
+export function readMineTab(raw: string | null): PageTab {
+  return (PAGE_TABS as readonly string[]).includes(raw ?? '') ? (raw as PageTab) : 'saved';
+}
 /** 列表 tab：收藏 / 浏览记录（走同一套列表端点）。 */
 type ListTab = Extract<LibraryTab, 'saved' | 'history'>;
 
@@ -276,7 +282,22 @@ function PersonalTrashModal({ open, onClose }: { open: boolean; onClose: () => v
 export function LibraryPage() {
   const queryClient = useQueryClient();
 
-  const [tab, setTab] = useState<PageTab>('saved');
+  // 页签记在地址里（论文首页的「最近读过」直接链到 ?tab=history）
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = readMineTab(searchParams.get('tab'));
+  const setTab = useCallback(
+    (t: PageTab) =>
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (t === 'saved') next.delete('tab');
+          else next.set('tab', t);
+          return next;
+        },
+        { replace: false },
+      ),
+    [setSearchParams],
+  );
   const [qInput, setQInput] = useState('');
   const q = useDebounced(qInput.trim());
   // 语义检索开关（true=按意思检索；只有「我的收藏」支持）
@@ -402,6 +423,20 @@ export function LibraryPage() {
     placeholderData: keepPreviousData,
   });
 
+  // 页签上的数量：收藏 / 最近读过各拉一条，只要 total（['library'] 前缀一失效就跟着刷新）
+  const savedCountQuery = useQuery({
+    queryKey: ['library', 'count', 'saved'],
+    queryFn: () => api.listLibrary({ tab: 'saved', sort: 'recent', page: 1, size: 1 }),
+    retry: false,
+  });
+  const historyCountQuery = useQuery({
+    queryKey: ['library', 'count', 'history'],
+    queryFn: () => api.listLibrary({ tab: 'history', sort: 'recent', page: 1, size: 1 }),
+    retry: false,
+  });
+  const savedTotal = savedCountQuery.data?.total;
+  const historyTotal = historyCountQuery.data?.total;
+
   // 「我发表的」待确认数：给 tab 标签上的数量徽标用（与 PublicationsTab 内的
   // pending 列表共用同一个 queryKey，切进去时直接复用缓存）
   const pendingBadgeQuery = useQuery({
@@ -511,58 +546,64 @@ export function LibraryPage() {
       className="page fadeup page-fill"
       style={{ maxWidth: 1360, paddingBottom: 24 }}
     >
-      <h1 className="ph-title" style={{ margin: '0 0 14px' }}>{tr('我的文献库', 'My library')}</h1>
-      {/* —— tab 行：操作并在同一行右侧，顶部不再单占一行 —— */}
-      <div className="row page-tabs literature-workspace-tabs" style={{ marginBottom: 14 }}>
-        <Segmented<PageTab>
-          options={[
-            { v: 'saved', label: tr('我的收藏', 'Saved') },
-            { v: 'history', label: tr('浏览记录', 'History') },
-            { v: 'liked', label: tr('来自每日新论文', 'From daily papers') },
-            { v: 'chat', label: tr('文献对话', 'Chat') },
-            {
-              v: 'publications',
-              label: (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  {tr('我发表的', 'My publications')}
-                  {pendingCount > 0 && (
-                    <span
-                      className="mono"
-                      style={{
-                        minWidth: 16,
-                        height: 16,
-                        padding: '0 4px',
-                        borderRadius: 8,
-                        background: 'var(--accent)',
-                        color: '#fff',
-                        fontSize: 10,
-                        fontWeight: 600,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      {pendingCount}
-                    </span>
-                  )}
+      <header className="dn lw-head">
+        <div className="dn-top">
+          <h1 className="dn-title">{tr('我的文献库', 'My library')}</h1>
+          <div className="dn-actions lw-actions">
+            <button type="button" className="btn btn-ghost sm" onClick={() => setAddOpen(true)} data-testid="mine-add">
+              <Icon name="plus" size={13} />
+              <span className="lw-hide-narrow">{tr('添加论文', 'Add papers')}</span>
+            </button>
+            <DotsMenu
+              label={tr('我的文献库的更多操作', 'More for My library')}
+              items={[
+                { key: 'trash', label: tr('回收站', 'Trash'), icon: 'trash', onSelect: () => setTrashOpen(true) },
+                {
+                  key: 'clear',
+                  label: tr('清空浏览记录…', 'Clear reading history…'),
+                  icon: 'x',
+                  danger: true,
+                  separated: true,
+                  disabled: !historyTotal,
+                  onSelect: () => setClearOpen(true),
+                },
+              ]}
+            />
+          </div>
+        </div>
+        <div className="lw-meta">
+          {tr('收藏、读过和在每日新论文里赞过的论文，以及你发表的论文。', 'Papers you saved, read or liked in daily papers, and your own publications.')}
+        </div>
+        <nav className="dn-tabs" role="tablist" aria-label={tr('我的文献库', 'My library')}>
+          {(
+            [
+              { key: 'saved', label: tr('收藏', 'Saved'), count: savedTotal },
+              { key: 'history', label: tr('最近读过', 'Recently read'), count: historyTotal },
+              { key: 'liked', label: tr('来自每日新论文', 'Liked') },
+              { key: 'chat', label: tr('问答', 'Ask') },
+              { key: 'publications', label: tr('我发表的', 'My publications'), count: pendingCount || undefined, countHint: true },
+            ] as { key: PageTab; label: string; count?: number; countHint?: boolean }[]
+          ).map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={t.key === tab}
+              className={'dn-tab' + (t.key === tab ? ' is-active' : '')}
+              data-testid={`mine-tab-${t.key}`}
+              onClick={() => setTab(t.key)}
+              title={t.countHint && t.count ? tr(`${t.count} 篇等你确认`, `${t.count} waiting for you to confirm`) : undefined}
+            >
+              {t.label}
+              {t.count !== undefined && (
+                <span className="lw-count" style={t.countHint ? { color: 'var(--accent-text)', fontWeight: 600 } : undefined}>
+                  {t.count}
                 </span>
-              ),
-            },
-          ]}
-          value={tab}
-          onChange={setTab}
-        />
-        {onLibraryTab && (
-          <button
-            className="btn btn-ghost sm"
-            style={{ marginLeft: 'auto' }}
-            onClick={() => setAddOpen(true)}
-          >
-            <Icon name="plus" size={13} />
-            {tr('添加论文', 'Add papers')}
-          </button>
-        )}
-      </div>
+              )}
+            </button>
+          ))}
+        </nav>
+      </header>
 
       {/* —— 卡片容器（同文献追踪的论文库外壳） —— */}
       <div
@@ -577,7 +618,7 @@ export function LibraryPage() {
         ) : tab === 'publications' ? (
           /* ======== 我发表的 ======== */
           profileQuery.isLoading ? (
-            <div className="empty" style={{ margin: 'auto' }}>{tr('加载中…', 'Loading…')}</div>
+            <LoadingState rows={4} />
           ) : profileQuery.isError ? (
             <div className="scroll" style={{ overflowY: 'auto', flex: 1, padding: '18px 20px 28px' }}>
               <EmptyState
@@ -603,7 +644,7 @@ export function LibraryPage() {
             </div>
           ) : (
             /* 已填 → 左栏列表 + 待确认，右栏详情 */
-            <div className="split">
+            <div className={'split lib-split' + (selPub ? ' has-selection' : '')}>
               <div className="split-list">
                 <div className="scroll" style={{ overflowY: 'auto', flex: 1, padding: '14px 14px 24px' }}>
                   <PublicationsTab
@@ -616,7 +657,7 @@ export function LibraryPage() {
               </div>
               <div className="split-detail">
                 {selPub ? (
-                  <LibraryDetailPane key={selPub.id} paperId={selPub.paper_id} snapshot={pubSnapshot(selPub)} />
+                  <LibraryDetailPane key={selPub.id} paperId={selPub.paper_id} snapshot={pubSnapshot(selPub)} onBack={() => setSelPub(null)} />
                 ) : (
                   <PickHint />
                 )}
@@ -625,11 +666,11 @@ export function LibraryPage() {
           )
         ) : (
           /* ======== 我的收藏 / 浏览记录 ======== */
-          <div className="split">
+          <div className={'split lib-split' + (shownEntry ? ' has-selection' : '')}>
             {/* —— 左：列表 —— */}
             <div className="split-list">
-              {/* 工具栏：搜索 + 高级检索 + 排序 + 计数 + 清空记录 */}
-              <div style={{ padding: '12px 14px 10px', borderBottom: '0.5px solid var(--border)' }}>
+              {/* 工具栏：搜索 + 按意思搜 + 更多筛选，下面一行排序 */}
+              <div className="pl-tools">
                 <div className="row gap8">
                   <SearchInput
                     value={qInput}
@@ -706,8 +747,8 @@ export function LibraryPage() {
                   </div>
                 )}
 
-                <div className="row gap8" style={{ marginTop: 10, ...(semantic ? { opacity: 0.45, pointerEvents: 'none' as const } : {}) }}>
-                  {/* 排序用一个安静的下拉，和文献库的论文列表一样（分段按钮在「清空记录」旁边会被挤成竖排） */}
+                <div className="pl-quiet" style={semantic ? { opacity: 0.45, pointerEvents: 'none' } : undefined}>
+                  {/* 排序用一个安静的下拉，和文献库的论文列表一样 */}
                   <select
                     className="pl-sort"
                     style={{ marginLeft: 0 }}
@@ -721,17 +762,6 @@ export function LibraryPage() {
                       </option>
                     ))}
                   </select>
-                  {tab === 'history' && (
-                    <button
-                      className="btn btn-plain xs"
-                      style={{ marginLeft: 'auto', flexShrink: 0 }}
-                      disabled={clearMutation.isPending || (data !== undefined && data.total === 0)}
-                      onClick={() => setClearOpen(true)}
-                    >
-                      <Icon name="trash" size={13} />
-                      {tr('清空记录', 'Clear history')}
-                    </button>
-                  )}
                 </div>
 
                 {/* 语义检索提示：回退关键词 / 覆盖范围说明 */}
@@ -756,7 +786,7 @@ export function LibraryPage() {
               {/* 列表（自滚动） */}
               <div className="scroll" style={{ overflowY: 'auto', flex: 1 }}>
                 {listQuery.isLoading ? (
-                  <div className="empty">{tr('加载中…', 'Loading…')}</div>
+                  <LoadingState rows={5} />
                 ) : listQuery.isError ? (
                   <EmptyState
                     compact
@@ -845,7 +875,7 @@ export function LibraryPage() {
                     <Icon name="chevron" size={12} style={{ transform: 'rotate(180deg)' }} />
                     {tr('上一页', 'Prev')}
                   </button>
-                  <span className="mono" style={{ fontSize: 11, color: 'var(--text-3)' }}>
+                  <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-3)' }}>
                     {tr(`第 ${page} / ${totalPages} 页`, `Page ${page} / ${totalPages}`)}
                   </span>
                   <button
@@ -859,59 +889,63 @@ export function LibraryPage() {
                 </div>
               )}
 
-              {/* —— 底部操作栏：多选（删除 / 导出）+ 回收站入口，与实验室文献库 / 相关研究同款 —— */}
-              <div
-                className="row gap8"
-                style={{ padding: '9px 14px', borderTop: '0.5px solid var(--border)', flexShrink: 0 }}
-              >
-                {/* 多选只对「我的收藏」有意义：浏览记录是流水，不做批量 */}
-                {tab === 'saved' && (
+              {/* —— 底栏：数量 + 多选（和文献库的论文列表一样） —— */}
+              <div className="pl-foot">
+                {selectMode ? (
                   <>
+                    <span>{tr(`已选 ${selected.size} 篇`, `${selected.size} selected`)}</span>
                     <button
-                      className={'btn sm ' + (selectMode ? 'btn-primary' : 'btn-ghost')}
-                      title={tr('选择多篇以删除或导出引用', 'Select papers to delete or export citations')}
+                      className="btn btn-danger-soft xs"
+                      disabled={selected.size === 0 || bulkUnsaveMutation.isPending}
+                      onClick={() => bulkUnsaveMutation.mutate([...selected.keys()])}
+                    >
+                      {tr('移入回收站', 'Move to trash')}
+                    </button>
+                    <ExportDropdown
+                      sm
+                      placement="up"
+                      align="left"
+                      busy={exportMutation.isPending}
+                      disabled={selected.size === 0}
+                      items={citationExportItems((format) => exportMutation.mutate(format))}
+                    />
+                    <button
+                      className="btn btn-plain xs"
+                      style={{ marginLeft: 'auto' }}
                       onClick={() => {
-                        setSelectMode((m) => !m);
+                        setSelectMode(false);
                         setSelected(new Map());
                       }}
                     >
-                      <Icon name="check" size={13} />
-                      {selectMode
-                        ? tr(`已选 ${selected.size} 篇`, `${selected.size} selected`)
-                        : tr('多选', 'Select')}
+                      {tr('完成', 'Done')}
                     </button>
-                    {selectMode && (
-                      <>
-                        <button
-                          className="btn btn-ghost sm"
-                          style={{ color: 'var(--danger-tx)' }}
-                          title={tr('移入回收站', 'Move to trash')}
-                          disabled={selected.size === 0 || bulkUnsaveMutation.isPending}
-                          onClick={() => bulkUnsaveMutation.mutate([...selected.keys()])}
-                        >
-                          <Icon name="x" size={12} />
-                          {tr('删除', 'Delete')}
-                        </button>
-                        <ExportDropdown
-                          sm
-                          placement="up"
-                          align="left"
-                          busy={exportMutation.isPending}
-                          disabled={selected.size === 0}
-                          items={citationExportItems((format) => exportMutation.mutate(format))}
-                        />
-                      </>
+                  </>
+                ) : (
+                  <>
+                    <span data-testid="mine-count">
+                      {data
+                        ? q || advActive
+                          ? tr(`${data.total} 篇符合`, `${data.total} ${data.total === 1 ? 'match' : 'matches'}`)
+                          : tr(`共 ${data.total} 篇`, `${data.total} ${data.total === 1 ? 'paper' : 'papers'}`)
+                        : ''}
+                    </span>
+                    {/* 多选只对收藏有意义：浏览记录是流水，不做批量 */}
+                    {tab === 'saved' && (
+                      <button
+                        className="btn btn-plain xs"
+                        style={{ marginLeft: 'auto' }}
+                        disabled={entries.length === 0}
+                        onClick={() => {
+                          setSelectMode(true);
+                          setSelected(new Map());
+                        }}
+                      >
+                        <Icon name="check" size={12} />
+                        {tr('多选', 'Select')}
+                      </button>
                     )}
                   </>
                 )}
-                <button
-                  className="btn btn-ghost sm"
-                  style={{ marginLeft: 'auto' }}
-                  onClick={() => setTrashOpen(true)}
-                >
-                  <Icon name="trash" size={13} />
-                  {tr('回收站', 'Trash')}
-                </button>
               </div>
             </div>
 
@@ -923,6 +957,7 @@ export function LibraryPage() {
                   paperId={shownEntry.last_paper_id}
                   snapshot={entrySnapshot(shownEntry)}
                   entryId={shownEntry.id}
+                  onBack={() => setSelEntry(null)}
                   onFilterAuthor={filterByAuthor}
                   onFilterAffiliation={filterByAffiliation}
                 />
@@ -952,8 +987,8 @@ export function LibraryPage() {
         onClose={() => setClearOpen(false)}
         title={tr('清空浏览记录？', 'Clear reading history?')}
         message={tr(
-          '所有浏览记录将被删除，且无法恢复。收藏不受影响。',
-          'All history will be deleted and can’t be restored. Saved papers aren’t affected.',
+          `${historyTotal ?? ''} 条读过的记录会被删除，收藏不受影响。`,
+          `${historyTotal ?? ''} history entries will be deleted. Saved papers stay.`,
         )}
         confirmText={tr('清空', 'Clear')}
         danger

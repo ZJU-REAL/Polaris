@@ -107,6 +107,7 @@ export function LibraryDetailPane({
   entryId,
   onFilterAuthor,
   onFilterAffiliation,
+  onBack,
 }: {
   /** 活体论文 id；null = 快照条目（论文已删，只展示快照元数据）。 */
   paperId: string | null;
@@ -117,6 +118,8 @@ export function LibraryDetailPane({
   onFilterAuthor?: (name: string) => void;
   /** 点机构 chip → 按该机构过滤列表；不传则 chips 不可点 */
   onFilterAffiliation?: (name: string) => void;
+  /** 窄屏回到列表（宽屏隐藏） */
+  onBack?: () => void;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -205,11 +208,13 @@ export function LibraryDetailPane({
   const readingStatus: ReadingStatus = paper?.reading_status ?? 'unread';
 
   return (
-    <div
-      className="scroll fadeup"
-      key={paperId ?? snapshot.title}
-      style={{ overflowY: 'auto', flex: 1, padding: '26px 32px 60px' }}
-    >
+    <div className="scroll fadeup pd-pane" key={paperId ?? snapshot.title} data-testid="mine-detail">
+      {onBack && (
+        <button type="button" className="btn btn-plain sm lib-back" onClick={onBack}>
+          <Icon name="chevron" size={12} style={{ transform: 'rotate(180deg)' }} />
+          {tr('返回列表', 'Back to the list')}
+        </button>
+      )}
       {/* 和文献库里的论文详情同一个顺序（features/shared/PaperDetail）：出处 · 标题 · 作者 → 一个主动作 →
           事实行 → 要点（只出现一次）→ 摘要 / 笔记 / 解读 */}
       <PaperKicker

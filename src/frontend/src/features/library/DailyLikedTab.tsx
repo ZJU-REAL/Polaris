@@ -1,127 +1,54 @@
 import { useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Icon } from '../../components/ui/Icon';
-import { EmptyState } from '../../components/ui/EmptyState';
+import { EmptyState, LoadingState } from '../../components/ui/EmptyState';
 import { api, type DailyPaperItem } from '../../lib/api';
 import { fmtRelative, fmtTime } from '../../lib/format';
 import { tr } from '../../lib/i18n';
+import { PaperKicker } from '../shared/PaperDetail';
+import { PaperRow, shortAuthors } from '../shared/PaperRow';
 
 /* ============================================================
-   我的文献库 ·我赞过的tab：每日新论文里点过赞的论文。
+   我的文献库 · 来自每日新论文：每日新论文里点过赞的论文。
    池子只保留 7 天，过期条目会随之从这里消失。
-   左列表 + 右轻量详情（标题链接 / 作者 / 摘要）。
+   和收藏同一套样子：左边论文行，右边详情（出处 · 标题 · 作者 · 摘要）。
    ============================================================ */
 
 const PAGE_SIZE = 20;
 
-// 点赞爱心的红色（与每日新论文页一致的局部常量，不走主题 token）
-const HEART_RED = '#e0245e';
-
-function LikedRow({
-  p,
-  active,
-  onSelect,
-}: {
-  p: DailyPaperItem;
-  active: boolean;
-  onSelect: () => void;
-}) {
+/** 轻量详情：daily 条目与库条目结构不同，单独渲染，但用同一套详情头。 */
+function LikedDetail({ p, onBack }: { p: DailyPaperItem; onBack: () => void }) {
   const authors = p.authors.map((a) => a.name).filter(Boolean).join(', ');
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={onSelect}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onSelect();
-        }
-      }}
-      style={{
-        padding: '12px 16px',
-        borderBottom: '0.5px solid var(--border)',
-        cursor: 'pointer',
-        background: active ? 'var(--accent-soft)' : 'transparent',
-        borderLeft: active ? '2px solid var(--accent)' : '2px solid transparent',
-        transition: 'background 0.12s',
-      }}
-    >
-      <div className="row gap8" style={{ marginBottom: 5 }}>
-        <span className="mono" style={{ fontSize: 11, color: active ? 'var(--accent-text)' : 'var(--text-3)' }}>
-          {p.arxiv_id ?? p.primary_category}
-        </span>
-        {p.year !== null && (
-          <span className="mono" style={{ fontSize: 11, color: 'var(--text-3)' }}>{p.year}</span>
-        )}
-        <span className="row gap6" style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-3)', flexShrink: 0 }}>
-          <span className="row" style={{ gap: 3 }}>
-            <Icon name="heartFill" size={11} style={{ color: HEART_RED }} />
-            <span className="mono">{p.like_count}</span>
-          </span>
-          {p.liked_at && (
-            <span className="mono">{tr(`${fmtRelative(p.liked_at)} 赞过`, `Liked ${fmtRelative(p.liked_at)}`)}</span>
-          )}
-        </span>
-      </div>
-      <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.35, color: 'var(--text)' }}>{p.title}</div>
-      {authors && (
-        <div
-          title={authors}
-          style={{
-            fontSize: 12,
-            color: 'var(--text-3)',
-            marginTop: 3,
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          {authors}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** 轻量详情：标题链接 / 作者全列 / 分类 / 摘要（daily 条目与库条目结构不同，单独渲染）。 */
-function LikedDetail({ p }: { p: DailyPaperItem }) {
-  const authors = p.authors.map((a) => a.name).filter(Boolean).join(', ');
-  return (
-    <div className="scroll fadeup" key={p.entry_id} style={{ overflowY: 'auto', flex: 1, padding: '26px 32px 60px' }}>
-      <div className="row gap8 wrap" style={{ marginBottom: 8 }}>
-        <span className="pill sm mono" style={{ background: 'var(--surface-3)' }}>{p.primary_category}</span>
-        {p.arxiv_id && (
-          <span className="pill sm mono" style={{ background: 'var(--surface-3)' }}>arXiv:{p.arxiv_id}</span>
-        )}
-        {p.year !== null && <span className="pill sm" style={{ background: 'var(--surface-3)' }}>{p.year}</span>}
-      </div>
-      <h1 style={{ fontSize: 21, fontWeight: 600, lineHeight: 1.3, margin: '2px 0 6px', letterSpacing: '-0.01em' }}>
-        {p.url ? (
-          <a href={p.url} target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>
-            {p.title}
-            <Icon name="link" size={14} style={{ display: 'inline-block', marginLeft: 6, verticalAlign: 'baseline', color: 'var(--text-3)' }} />
-          </a>
-        ) : (
-          p.title
-        )}
-      </h1>
-      {authors && <div style={{ fontSize: 13, color: 'var(--text-3)', marginBottom: 6 }}>{authors}</div>}
+    <div className="scroll fadeup pd-pane" key={p.entry_id} data-testid="liked-detail">
+      <button type="button" className="btn btn-plain sm lib-back" onClick={onBack}>
+        <Icon name="chevron" size={12} style={{ transform: 'rotate(180deg)' }} />
+        {tr('返回列表', 'Back to the list')}
+      </button>
+      <PaperKicker
+        year={p.year}
+        venue={p.primary_category}
+        arxivId={p.arxiv_id}
+        url={p.url}
+        extra={p.liked_at ? tr(`${fmtRelative(p.liked_at)}赞过`, `liked ${fmtRelative(p.liked_at)}`) : undefined}
+      />
+      <h1 className="pd-title">{p.title}</h1>
+      {authors && <div className="pd-affil" style={{ fontSize: 'var(--fs-body)', color: 'var(--text-2)' }}>{authors}</div>}
       {p.published_at && (
-        <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 14 }}>
-          {tr('发布于', 'Published')} {fmtTime(p.published_at)}
+        <div className="pd-affil">
+          {tr('发布于 ', 'Published ')}
+          {fmtTime(p.published_at)}
         </div>
       )}
       {p.abstract ? (
-        <div className="card card-pad" style={{ background: 'var(--surface-2)' }}>
-          <div className="row gap8" style={{ marginBottom: 8 }}>
-            <Icon name="file" size={14} style={{ color: 'var(--accent)' }} />
-            <span style={{ fontSize: 12, fontWeight: 600 }}>{tr('摘要', 'Abstract')}</span>
+        <>
+          <div className="pd-tabs" role="presentation">
+            <span className="pd-tab is-active">{tr('摘要', 'Abstract')}</span>
           </div>
-          <p style={{ fontSize: 13, lineHeight: 1.7, margin: 0 }}>{p.abstract}</p>
-        </div>
+          <div className="pd-abstract">{p.abstract}</div>
+        </>
       ) : (
-        <div className="empty" style={{ padding: 20 }}>{tr('暂无摘要', 'No abstract')}</div>
+        <p className="pd-empty" style={{ color: 'var(--text-3)' }}>{tr('这篇没有摘要。', 'This one has no abstract.')}</p>
       )}
     </div>
   );
@@ -142,13 +69,29 @@ export function DailyLikedTab() {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const selected = items.find((p) => p.entry_id === selectedId) ?? null;
 
+  // 一篇都没有：整块一句说明，不留空的详情栏
+  if (!listQuery.isLoading && !listQuery.isError && items.length === 0) {
+    return (
+      <div style={{ margin: 'auto', padding: 24 }}>
+        <EmptyState
+          icon="heart"
+          title={tr('还没有赞过的论文', 'No liked papers yet')}
+          desc={tr(
+            '在每日新论文里点赞的论文会在这里留 7 天。',
+            'Papers you like in Daily papers stay here for 7 days.',
+          )}
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="split">
+    <div className={'split lib-split' + (selected ? ' has-selection' : '')}>
       {/* —— 左：列表 —— */}
       <div className="split-list">
         <div className="scroll" style={{ overflowY: 'auto', flex: 1 }}>
           {listQuery.isLoading ? (
-            <div className="empty">{tr('加载中…', 'Loading…')}</div>
+            <LoadingState rows={5} />
           ) : listQuery.isError ? (
             <EmptyState
               compact
@@ -161,55 +104,49 @@ export function DailyLikedTab() {
                 </button>
               }
             />
-          ) : items.length === 0 ? (
-            <EmptyState
-              compact
-              icon="heart"
-              title={tr('还没有赞过的论文', 'No liked papers yet')}
-              desc={tr(
-                '在每日新论文中点赞的论文会出现在这里，保留 7 天。',
-                'Papers you like in Daily papers appear here for 7 days.',
-              )}
-            />
           ) : (
             items.map((p) => (
-              <LikedRow
+              <PaperRow
                 key={p.entry_id}
-                p={p}
+                title={p.title}
+                meta={[
+                  shortAuthors(p.authors),
+                  p.year,
+                  p.primary_category,
+                  p.liked_at ? tr(`${fmtRelative(p.liked_at)}赞过`, `liked ${fmtRelative(p.liked_at)}`) : null,
+                ]}
+                summary={p.abstract}
                 active={p.entry_id === selectedId}
-                onSelect={() => setSelectedId(p.entry_id)}
+                onClick={() => setSelectedId(p.entry_id)}
+                testId="liked-row"
               />
             ))
           )}
         </div>
 
-        {pages > 1 && (
-          <div
-            className="row gap12"
-            style={{ padding: '9px 14px', borderTop: '0.5px solid var(--border)', justifyContent: 'center', flexShrink: 0 }}
-          >
-            <button className="btn btn-ghost sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-              <Icon name="chevron" size={12} style={{ transform: 'rotate(180deg)' }} />
-              {tr('上一页', 'Prev')}
-            </button>
-            <span className="mono" style={{ fontSize: 11, color: 'var(--text-3)' }}>
-              {tr(`第 ${page} / ${pages} 页`, `Page ${page} / ${pages}`)}
+        <div className="pl-foot">
+          <span>{tr(`共 ${total} 篇，保留 7 天`, `${total} ${total === 1 ? 'paper' : 'papers'}, kept 7 days`)}</span>
+          {pages > 1 && (
+            <span className="row gap6" style={{ marginLeft: 'auto' }}>
+              <button className="btn btn-plain xs" disabled={page <= 1} onClick={() => setPage((n) => n - 1)}>
+                {tr('上一页', 'Prev')}
+              </button>
+              <span>{tr(`${page} / ${pages}`, `${page} / ${pages}`)}</span>
+              <button className="btn btn-plain xs" disabled={page >= pages} onClick={() => setPage((n) => n + 1)}>
+                {tr('下一页', 'Next')}
+              </button>
             </span>
-            <button className="btn btn-ghost sm" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>
-              {tr('下一页', 'Next')}
-              <Icon name="chevron" size={12} />
-            </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      {/* —— 右：轻量详情 —— */}
+      {/* —— 右：详情 —— */}
       <div className="split-detail">
         {selected ? (
-          <LikedDetail p={selected} />
+          <LikedDetail p={selected} onBack={() => setSelectedId(null)} />
         ) : (
           <div className="empty" style={{ margin: 'auto' }}>
-            {tr('选择一篇论文查看详情', 'Select a paper to see details')}
+            {tr('从列表中选择一篇论文', 'Select a paper from the list')}
           </div>
         )}
       </div>

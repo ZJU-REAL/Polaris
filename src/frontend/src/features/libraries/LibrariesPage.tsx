@@ -267,7 +267,10 @@ function MinePreview({ tab, title, empty }: { tab: 'saved' | 'history'; title: s
   return (
     <div className="ph-mine-col" data-testid={`home-mine-${tab}`}>
       <div className="ph-mine-h">
-        {title}
+        {/* 标题直接进我的文献库对应的页签 */}
+        <Link to={tab === 'saved' ? '/library' : `/library?tab=${tab}`} className="ph-mine-link" data-testid={`home-mine-${tab}-open`}>
+          {title}
+        </Link>
         {q.data && <span className="ph-count">{q.data.total}</span>}
       </div>
       {q.isLoading ? (

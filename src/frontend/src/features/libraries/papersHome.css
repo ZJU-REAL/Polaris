@@ -54,3 +54,7 @@
 .ae-text b { font-size: var(--fs-body); font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ae-text small { font-size: var(--fs-sm); color: var(--text-3); }
 .ae-note { display: flex; gap: 6px; align-items: center; margin: 12px 0 0; font-size: var(--fs-sm); color: var(--text-3); }
+
+/* 「收藏」「最近读过」标题：进我的文献库对应页签的链接，平时看起来就是标题 */
+.ph-mine-link { color: inherit; text-decoration: none; }
+.ph-mine-link:hover { color: var(--accent-text); text-decoration: underline; }

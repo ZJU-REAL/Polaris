@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './Icon';
 import { tr } from '../../lib/i18n';
@@ -21,6 +21,7 @@ const openModals: object[] = [];
 export function Modal({ open, onClose, title, sub, children, footer, width = 520 }: ModalProps) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const titleId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -45,13 +46,20 @@ export function Modal({ open, onClose, title, sub, children, footer, width = 520
   // 成为 fixed 定位的包含块，导致 scrim 不再相对视口居中。
   return createPortal(
     <div className="modal-scrim" onClick={onClose}>
-      <div className="modal" style={{ width: `min(${width}px, 92vw)` }} onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        style={{ width: `min(${width}px, 92vw)` }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div
           className="row"
           style={{ padding: '16px 20px', borderBottom: '0.5px solid var(--border)', justifyContent: 'space-between' }}
         >
           <div>
-            <div className="row gap8" style={{ fontSize: 15, fontWeight: 600 }}>
+            <div className="row gap8" id={titleId} style={{ fontSize: 15, fontWeight: 600 }}>
               {title}
             </div>
             {sub && <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 3 }}>{sub}</div>}

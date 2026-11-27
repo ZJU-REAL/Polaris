@@ -17,11 +17,12 @@ const projectLibrary = readFileSync(
 
 describe('literature workspace responsive layout', () => {
   it('marks each literature workspace without changing shared split behavior', () => {
-    // 我的文献库还用一排分段页签；文献库页的页签已换成和课题页头一样的下划线页签（.dn-tabs）
-    expect(personalLibrary).toContain('literature-workspace-tabs');
+    // 我的文献库和文献库页同一个页头：下划线页签（.dn-tabs），不再是一排分段按钮
     expect(personalLibrary).toContain('literature-workspace-card');
     expect(projectLibrary).toContain('literature-workspace-card');
     expect(projectLibrary).toContain('dn-tabs');
+    expect(personalLibrary).toContain('dn-tabs');
+    expect(personalLibrary).not.toContain('<Segmented');
   });
 
   it('uses the main content container and preserves complete tab labels', () => {
@@ -29,13 +30,10 @@ describe('literature workspace responsive layout', () => {
     // 只有主区窄于 900px 才堆叠。
     const stackRule = '.literature-workspace-card .split { flex-direction: column; }';
     const at900 = css.indexOf('@container mainarea (max-width: 900px)');
-    const at1180 = css.indexOf('@container mainarea (max-width: 1180px)');
     expect(at900).toBeGreaterThan(-1);
     expect(css.indexOf(stackRule)).toBeGreaterThan(at900);
-    expect(css.indexOf(stackRule, at1180)).toBeGreaterThan(at900);
     expect(css.indexOf(stackRule)).toBeLessThan(css.indexOf('@container mainarea (max-width: 460px)'));
     expect(css.split(stackRule)).toHaveLength(2);
-    expect(css).toMatch(/\.literature-workspace-tabs \.segmented > button[\s\S]*white-space: nowrap/);
   });
   it('declares the container the queries name', () => {
     // @container 规则找不到同名容器时不会报错，只是永远不生效：布局照旧、
