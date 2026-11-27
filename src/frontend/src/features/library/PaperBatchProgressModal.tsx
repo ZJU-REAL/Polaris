@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Icon } from '../../components/ui/Icon';
 import { Modal } from '../../components/ui/Modal';
-import type { PaperBatchItemResult, PaperBatchItemStatus } from '../../lib/api';
+import type { PaperBatchItemResult } from '../../lib/api';
+import { clickable } from '../../lib/a11y';
 import { tr } from '../../lib/i18n';
 import { subscribeSse } from '../../lib/sse';
+import { StatusDot, type DotTone } from '../voyages/shared/StatusDot';
+import './batchProgress.css';
 
-interface BatchSummary {
+/* ============================================================
+   批量添加论文的进度（编号 / BibTeX / Zotero 共用）。和任务页的进度同一种写法：
+   一条细进度条、一句平实的数字，下面每篇一行：标题 + 一个点一个词。
+   ============================================================ */
+
+export interface BatchSummary {
   created: number;
   existing: number;
   invalid: number;
@@ -14,18 +21,48 @@ interface BatchSummary {
 
 const EMPTY_SUMMARY: BatchSummary = { created: 0, existing: 0, invalid: 0, failed: 0 };
 
-function statusMeta(status: PaperBatchItemStatus): { zh: string; en: string; icon: 'check' | 'minus' | 'x'; color: string } {
-  if (status === 'created') return { zh: '已添加', en: 'Added', icon: 'check', color: 'var(--ok)' };
-  if (status === 'existing') return { zh: '已存在', en: 'Already added', icon: 'minus', color: 'var(--text-3)' };
-  if (status === 'invalid') return { zh: '格式错误', en: 'Invalid', icon: 'x', color: 'var(--warn)' };
-  return { zh: '添加失败', en: 'Failed', icon: 'x', color: 'var(--danger)' };
+/** 每篇的状态：一个点 + 一个词（和任务页的步骤同一种写法）。 */
+function itemState(item: PaperBatchItemResult): { tone: DotTone; zh: string; en: string } {
+  if (item.status === 'created' && item.processing) return { tone: 'active', zh: '补全信息中', en: 'Fetching details' };
+  if (item.status === 'created') return { tone: 'ok', zh: '已加入', en: 'Added' };
+  if (item.status === 'existing') return { tone: 'idle', zh: '已在库里', en: 'Already there' };
+  if (item.status === 'invalid') return { tone: 'warn', zh: '认不出这个编号', en: 'Not recognised' };
+  return { tone: 'err', zh: '没能加入', en: 'Couldn’t add' };
+}
+
+/** 一句话的数字：新加入几篇、已在库里几篇、几篇没能加入（是 0 的不说）。 */
+export function batchCountLine(summary: BatchSummary, completed: number, total: number, processing: number): string {
+  const failed = summary.invalid + summary.failed;
+  const zh: string[] = [];
+  const en: string[] = [];
+  if (summary.created) {
+    zh.push(`新加入 ${summary.created} 篇`);
+    en.push(`${summary.created} added`);
+  }
+  if (summary.existing) {
+    zh.push(`${summary.existing} 篇已在库里`);
+    en.push(`${summary.existing} already there`);
+  }
+  if (failed) {
+    zh.push(`${failed} 篇没能加入`);
+    en.push(`${failed} couldn’t be added`);
+  }
+  if (processing) {
+    zh.push(`${processing} 篇还在补全信息`);
+    en.push(`${processing} still fetching details`);
+  }
+  const head = completed < total ? tr(`已处理 ${completed}/${total}`, `${completed} of ${total} done`) : '';
+  const body = tr(zh.join('，'), en.join(', '));
+  if (head && body) return tr(`${head}：${body}`, `${head}: ${body}`);
+  return head || body;
 }
 
 /** 标题跟着状态走（进行中 / 完成 / 失败），不让完成后的对勾旁边还是进行中的说法。 */
-export function batchProgressTitle(state: 'running' | 'done' | 'failed'): string {
-  if (state === 'failed') return tr('批量添加失败', 'Couldn’t import the papers');
-  if (state === 'done') return tr('论文已添加完成', 'Papers imported');
-  return tr('正在添加论文', 'Importing papers');
+export function batchProgressTitle(state: 'running' | 'done' | 'failed', total?: number): string {
+  if (state === 'failed') return tr('没能添加这些论文', 'Couldn’t add the papers');
+  if (state === 'done') return tr('添加完成', 'Done adding papers');
+  if (total) return tr(`正在添加 ${total} 篇论文`, `Adding ${total} ${total === 1 ? 'paper' : 'papers'}`);
+  return tr('正在添加论文', 'Adding papers');
 }
 
 export interface PaperBatchProgressModalProps {
@@ -107,110 +144,59 @@ export function PaperBatchProgressModal({
   const percent = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
   const stillProcessing = orderedItems.filter((item) => item.processing).length;
 
+  const state: 'running' | 'done' | 'failed' = fatal ? 'failed' : done ? 'done' : 'running';
+
   return (
     <Modal
       open
       onClose={onClose}
-      width={680}
-      title={
-        <>
-          <Icon
-            name={fatal ? 'x' : done ? 'check' : 'refresh'}
-            size={15}
-            style={{
-              color: fatal ? 'var(--danger)' : done ? 'var(--ok)' : 'var(--accent)',
-              animation: !fatal && !done ? 'spin 1s linear infinite' : undefined,
-            }}
-          />
-          {batchProgressTitle(fatal ? 'failed' : done ? 'done' : 'running')}
-        </>
-      }
-      sub={tr(
-        `已解析 ${completed}/${total}${stillProcessing ? `，${stillProcessing} 篇处理中` : ''}`,
-        `${completed}/${total} parsed${stillProcessing ? `, ${stillProcessing} processing` : ''}`,
-      )}
+      width={560}
+      title={batchProgressTitle(state, total)}
       footer={
         <button className="btn btn-ghost sm" onClick={onClose}>
-          {done ? tr('完成', 'Done') : tr('关闭', 'Close')}
+          {done || fatal ? tr('完成', 'Done') : tr('在后台继续', 'Keep going in the background')}
         </button>
       }
     >
-      <div style={{ height: 5, borderRadius: 3, background: 'var(--surface-3)', overflow: 'hidden' }}>
-        <div
-          style={{
-            width: `${percent}%`,
-            height: '100%',
-            background: fatal ? 'var(--danger)' : 'var(--accent)',
-            transition: 'width 180ms ease',
-          }}
-        />
-      </div>
-
-      <div className="row gap12" style={{ marginTop: 12, fontSize: 12, color: 'var(--text-2)', flexWrap: 'wrap' }}>
-        <span>{tr('已添加', 'Added')} {summary.created}</span>
-        <span>{tr('已存在', 'Already added')} {summary.existing}</span>
-        <span>{tr('格式错误', 'Invalid')} {summary.invalid}</span>
-        <span>{tr('失败', 'Failed')} {summary.failed}</span>
-      </div>
-
-      <div className="col" style={{ marginTop: 10, maxHeight: 360, overflowY: 'auto' }}>
-        {orderedItems.map((item) => {
-          const meta = statusMeta(item.status);
-          return (
-            <div
-              key={item.index}
-              className="row gap10"
-              style={{ minHeight: 42, padding: '7px 2px', borderBottom: '1px solid var(--border)', alignItems: 'flex-start' }}
-            >
-              <Icon name={meta.icon} size={13} style={{ marginTop: 2, color: meta.color, flexShrink: 0 }} />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="row gap8" style={{ minWidth: 0 }}>
-                  {item.paper_id && item.title && onOpenPaper ? (
-                    <button
-                      type="button"
-                      className="btn btn-ghost sm"
-                      style={{ minWidth: 0, padding: 0, justifyContent: 'flex-start' }}
-                      onClick={() => onOpenPaper(item.paper_id as string)}
-                    >
-                      <span className="ellipsis">{item.title}</span>
-                    </button>
-                  ) : (
-                    <span className="ellipsis" style={{ fontSize: 13 }}>
-                      {item.title || item.input}
-                    </span>
-                  )}
-                  {item.processing && (
-                    <Icon name="refresh" size={11} style={{ color: 'var(--accent)', animation: 'spin 1s linear infinite', flexShrink: 0 }} />
-                  )}
-                </div>
-                {(item.title || item.error) && (
-                  <div
-                    className={item.error ? undefined : 'mono'}
-                    style={{
-                      marginTop: 2,
-                      fontSize: 11,
-                      color: item.error ? 'var(--danger-tx)' : 'var(--text-3)',
-                      lineHeight: 1.45,
-                      overflowWrap: 'anywhere',
-                    }}
-                  >
-                    {item.error || item.input}
-                  </div>
-                )}
-              </div>
-              <span style={{ color: meta.color, fontSize: 11, whiteSpace: 'nowrap' }}>
-                {tr(meta.zh, meta.en)}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-
-      {fatal && (
-        <div style={{ marginTop: 12, color: 'var(--danger-tx)', background: 'var(--danger-bg)', padding: '8px 10px', borderRadius: 6 }}>
-          {fatal}
+      {!done && !fatal && (
+        <div className="bp-bar" aria-hidden>
+          <i style={{ width: `${percent}%` }} />
         </div>
       )}
+      <p className="bp-count" data-testid="batch-count">
+        {batchCountLine(summary, completed, total, stillProcessing) || tr('正在读取…', 'Reading…')}
+      </p>
+      {fatal && <p className="bp-fatal">{fatal}</p>}
+
+      <ul className="bp-list" data-testid="batch-items">
+        {orderedItems.map((item) => {
+          const st = itemState(item);
+          const name = item.title || item.input;
+          return (
+            <li key={item.index} className="bp-item">
+              <div className="bp-main">
+                {item.paper_id && item.title && onOpenPaper ? (
+                  <span className="bp-title is-link" title={item.title} {...clickable(() => onOpenPaper(item.paper_id as string))}>
+                    {name}
+                  </span>
+                ) : (
+                  <span className="bp-title" title={name}>
+                    {name}
+                  </span>
+                )}
+                {item.error ? (
+                  <span className="bp-sub is-error">{item.title ? `${item.input} · ` : ''}{item.error}</span>
+                ) : item.title ? (
+                  <span className="bp-sub">{item.input}</span>
+                ) : null}
+              </div>
+              <span className="bp-state">
+                <StatusDot tone={st.tone} label={tr(st.zh, st.en)} />
+              </span>
+            </li>
+          );
+        })}
+      </ul>
     </Modal>
   );
 }

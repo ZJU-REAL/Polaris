@@ -1,0 +1,15 @@
+/* 批量添加论文的进度弹窗（PaperBatchProgressModal）：细进度条 + 一句数字 + 安静的逐篇行。 */
+.bp-bar { height: 3px; border-radius: 2px; background: var(--surface-3); overflow: hidden; margin-bottom: 12px; }
+.bp-bar > i { display: block; height: 100%; background: var(--accent); transition: width var(--dur-normal) var(--ease-out); }
+.bp-count { margin: 0 0 10px; font-size: var(--fs-body); line-height: 1.6; color: var(--text); }
+.bp-fatal { margin: 0 0 10px; font-size: var(--fs-sm); color: var(--danger-tx); }
+.bp-list { list-style: none; margin: 0; padding: 0; border-top: 0.5px solid var(--border); }
+.bp-item { display: flex; align-items: flex-start; gap: var(--sp-3); padding: 9px 0; border-bottom: 0.5px solid var(--border); }
+.bp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.bp-title { font-size: var(--fs-body); line-height: 18px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-title.is-link { cursor: pointer; }
+.bp-title.is-link:hover { color: var(--accent-text); text-decoration: underline; }
+.bp-title.is-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.bp-sub { font-size: var(--fs-sm); line-height: 16px; color: var(--text-3); overflow-wrap: anywhere; }
+.bp-sub.is-error { color: var(--danger-tx); }
+.bp-state { flex-shrink: 0; padding-top: 1px; }

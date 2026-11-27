@@ -44,11 +44,12 @@ type Handling = 'pick' | 'auto';
 const CURRENT_YEAR = new Date().getFullYear();
 const LITERATURE_KINDS = new Set(['wiki_bootstrap', 'wiki_ingest']);
 
+// 挑选式检索的状态 → 任务状态的词（TaskStatus 认得的那几个）
 const DISCOVER_TONE: Record<string, string> = {
-  queued: 'queued',
+  queued: 'pending',
   running: 'running',
-  completed: 'completed',
-  partial: 'completed',
+  completed: 'done',
+  partial: 'done',
   failed: 'failed',
   cancelled: 'cancelled',
 };
@@ -462,7 +463,7 @@ export function FindPapersTab({
               <div className="fp-go">
                 <button
                   type="button"
-                  className="btn btn-primary sm"
+                  className={'btn sm ' + (openRunId ? 'btn-ghost' : 'btn-primary')}
                   disabled={discoverMutation.isPending || (handling === 'auto' && (busy || noKeywords))}
                   onClick={search}
                   data-testid="find-search"
@@ -556,7 +557,7 @@ export function FindPapersTab({
                 {tr('收起', 'Close')}
               </button>
             </div>
-            <LiteratureDiscoveryPanel libraryId={libraryId} runId={openRunId} embedded />
+            <LiteratureDiscoveryPanel libraryId={libraryId} runId={openRunId} />
           </section>
         )}
 

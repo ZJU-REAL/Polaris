@@ -1,0 +1,54 @@
+/* 「先列出来我挑」的检索结果（LiteratureDiscoveryPage.tsx）：和论文列表同一套行，
+   状态一行、工具一行、选了才出现的贴底操作栏。 */
+.dr { display: flex; flex-direction: column; min-width: 0; }
+
+.dr-status { padding: 2px 0 12px; }
+.dr-status-line { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; min-width: 0; }
+.dr-status-text { font-size: var(--fs-sm); color: var(--text-3); min-width: 0; }
+.dr-status-warn { margin-top: 6px; font-size: var(--fs-sm); color: var(--warn-tx); line-height: 18px; }
+.dr-bar { margin-top: 8px; height: 3px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.dr-bar > i { display: block; height: 100%; background: var(--accent); transition: width var(--dur-normal) var(--ease-out); }
+
+.dr-tools {
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; min-width: 0;
+  padding: 8px 0; border-top: 0.5px solid var(--border); border-bottom: 0.5px solid var(--border);
+}
+.dr-all { width: 13px; height: 13px; margin: 0 4px 0 2px; accent-color: var(--accent); cursor: pointer; flex-shrink: 0; }
+.dr-search { flex: 1 1 200px; min-width: 0; height: 28px; font-size: var(--fs-sm); }
+.dr-tools .pl-quiet-tabs { flex-shrink: 0; }
+.dr-tools .pl-sort { margin-left: auto; max-width: none; }
+
+.dr-list { min-width: 0; }
+.dr-row { display: flex; align-items: flex-start; gap: var(--sp-2); border-bottom: 0.5px solid var(--border); padding-left: 2px; }
+.dr-row.is-checked { background: var(--accent-soft-row); }
+.dr-check { padding-top: 12px; }
+.dr-main { flex: 1; min-width: 0; }
+.dr-head {
+  display: block; width: 100%; padding: 11px 6px 11px 2px; border: 0; background: transparent; cursor: pointer;
+  text-align: left; font-family: var(--sans); color: inherit;
+}
+.dr-head:hover .pl-title { color: var(--accent-text); }
+.dr-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+.dr-head .pl-meta, .dr-head .pl-sum { display: flex; }
+.dr-head .pl-sum { display: -webkit-box; }
+.dr-added { color: var(--ok-tx); }
+.dr-more { padding: 0 6px 14px 2px; }
+.dr-abstract { margin: 0; font-size: var(--fs-body); line-height: 1.7; color: var(--text); overflow-wrap: anywhere; }
+.dr-reason { margin: 10px 0 0; font-size: var(--fs-sm); line-height: 1.6; color: var(--text-2); }
+.dr-reason-label { color: var(--text-3); margin-right: 8px; }
+.dr-links { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: var(--fs-sm); }
+.dr-links a { color: var(--accent-text); text-decoration: none; overflow-wrap: anywhere; }
+.dr-links a:hover { text-decoration: underline; }
+.dr-src { color: var(--text-3); }
+.dr-warn { color: var(--warn-tx); }
+
+.dr-pages { display: flex; align-items: center; justify-content: center; gap: var(--sp-3); padding: 12px 0; font-size: var(--fs-sm); color: var(--text-3); }
+
+.dr-actions {
+  position: sticky; bottom: 0; z-index: 2; margin-top: 12px;
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+  padding: 10px 12px; border: 0.5px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); box-shadow: var(--shadow-pop);
+}
+.dr-actions-count { font-size: var(--fs-sm); color: var(--text-2); margin-right: var(--sp-1); }
+.dr-actions-clear { margin-left: auto; }

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setLang } from '../i18n';
 import { selectableIdeaOptions } from '../ideaOptions';
-import { batchProgressTitle } from '../../features/library/PaperBatchProgressModal';
+import { batchCountLine, batchProgressTitle } from '../../features/library/PaperBatchProgressModal';
 import { progressTitle } from '../../features/library/PaperProgressModal';
 import { realCommand } from '../../features/voyages/shared/StepCard';
 
@@ -68,8 +68,16 @@ describe('progress dialog titles follow the state', () => {
 
   it('batch import', () => {
     expect(batchProgressTitle('running')).toBe('正在添加论文');
-    expect(batchProgressTitle('done')).toBe('论文已添加完成');
-    expect(batchProgressTitle('failed')).toBe('批量添加失败');
+    expect(batchProgressTitle('running', 6)).toBe('正在添加 6 篇论文');
+    expect(batchProgressTitle('done', 6)).toBe('添加完成');
+    expect(batchProgressTitle('failed')).toBe('没能添加这些论文');
+  });
+
+  it('batch import: one plain sentence of counts, zeros left out', () => {
+    const sum = { created: 3, existing: 1, invalid: 1, failed: 1 };
+    expect(batchCountLine(sum, 6, 6, 2)).toBe('新加入 3 篇，1 篇已在库里，2 篇没能加入，2 篇还在补全信息');
+    expect(batchCountLine({ created: 2, existing: 0, invalid: 0, failed: 0 }, 2, 5, 0)).toBe('已处理 2/5：新加入 2 篇');
+    expect(batchCountLine({ created: 0, existing: 0, invalid: 0, failed: 0 }, 0, 5, 0)).toBe('已处理 0/5');
   });
 });
 
