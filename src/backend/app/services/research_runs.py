@@ -83,6 +83,7 @@ from app.services import projects as projects_service
 from app.services import research_estimate
 from app.services import voyage_messages as messages_service
 from app.services import voyages as voyages_service
+from app.services.chunks import count_searchable_papers
 from app.services.papers import PAPER_STATUS_GROUPS
 
 logger = logging.getLogger(__name__)
@@ -1581,6 +1582,10 @@ async def _survey_read(
         summarised=counts["compiled"],
         to_summarise=min(top_n, kept),
         summarise_failed=await _summarise_failed(session, run.library_id, voyage),
+        full_text=counts["fetched"] + counts["compiled"],
+        indexed=await count_searchable_papers(
+            session, library_id=run.library_id, statuses=("compiled",)
+        ),
     )
     rows = (
         await session.execute(

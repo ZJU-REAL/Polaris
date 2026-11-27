@@ -637,7 +637,7 @@ refreshed. `create_ingest_voyage()`:
 4. writes an `ingest.started` activity row against the library;
 5. the caller enqueues `run_voyage`.
 
-**Planning.** Mode is `pipeline`. `Navigator.plan()` returns `wiki_plan()` — seven fixed steps, each
+**Planning.** Mode is `pipeline`. `Navigator.plan()` returns `wiki_plan()` — fixed steps (the table lists them all; a run uses the ones its mode needs), each
 with `checks: [{"kind": "no_error"}]`, no approvals:
 
 | # | Action | What it does |
@@ -645,12 +645,11 @@ with `checks: [{"kind": "no_error"}]`, no approvals:
 | 1 | `wiki.search_candidates` | Reads the library's own definition (arXiv categories, include keywords) and its sync marker; incremental mode searches from `watermark - lookback`, bootstrap mode from `months_back` ago. Deduplicates against three keys (arXiv id / DOI / normalised title) and against the global content pool, then creates `candidate` membership rows. |
 | 2 | `wiki.snowball` | Expands through references (Semantic Scholar). |
 | 3 | `wiki.score_relevance` | Scores each candidate against the library definition with an LLM, one paper per session, and moves it to `scored` or `excluded`. |
-| 4 | `wiki.fetch_extract` | Downloads PDFs and extracts full text for the top N, plus figures; degrades to abstract-only on failure. |
-| 5 | `wiki.compile` | Writes the illustrated per-paper intro into `paper_wikis` (one row per paper, shared platform-wide). |
-| 6 | `wiki.link_concepts` | Extracts and links canonical concepts, and fills in any missing paper-level and chunk vectors. |
-| 7 | `wiki.update_watermark` | Writes `library.ingest_state = {watermark, last_run: {voyage_id, finished_at}}` and an `ingest.completed` activity row. |
+| 4 | `wiki.fetch_compile` | For each of the top N, on its own: download the PDF and extract full text and figures (degrading to abstract-only on failure or after 120 s), write the illustrated intro into `paper_wikis` (one row per paper, shared platform-wide), then embed the paper and its chunks. Downloads and model calls have separate concurrency limits, so a fast paper is summarised while a slow PDF is still downloading. A restart resumes from each membership's status (`scored` → fetch, `fetched` → summarise, `compiled` → index only). Plans created before this step existed still run `wiki.fetch_extract` and `wiki.compile` as two steps; `wiki.compile` alone is also the "write the missing summaries" plan. |
+| 5 | `wiki.link_concepts` | Extracts and links canonical concepts, and fills in any missing paper-level and chunk vectors. |
+| 6 | `wiki.update_watermark` | Writes `library.ingest_state = {watermark, last_run: {voyage_id, finished_at}}` and an `ingest.completed` activity row. |
 
-Steps 1–6 hand values forward through `ctx.checkpoint` (`watermark_candidate`, `compiled_count`, …)
+Steps 1–4 hand values forward through `ctx.checkpoint` (`watermark_candidate`, `compiled_count`, …)
 and call `ctx.log()` per paper, so the terminal shows "scoring 12/50: `<title>`" rather than sitting
 mute for twenty minutes. Usage is recorded under the library's creator and against `library_id`.
 
@@ -658,7 +657,7 @@ mute for twenty minutes. Usage is recorded under the library's creator and again
 attempt, so there is no in-place retry; there is no `on_failure: "fail"`, so the run goes to
 `paused_error`. It is visible on the Library Tasks page under the library's group with the reason in the
 log. Once the network is back, `POST /voyages/{id}/resume` resets that step to `pending` and drives
-on. If it dies at step 5 instead, steps 1–4 are `passed` and are not redone — the crawl and the
+on. If it dies at step 4 instead, steps 1–3 are `passed` and are not redone — the crawl and the
 scoring are not repeated.
 
 **Visibility.** `project_id` is null, so this run never appears in a topic's task list. List and

@@ -312,7 +312,7 @@ async def test_bootstrap_full_pipeline(client, queue_stub, wiki_mocks):
     resp = await client.get(f"/api/voyages/{run_id}", headers=headers)
     detail = resp.json()
     assert detail["status"] == "done", detail
-    assert [s["status"] for s in detail["steps"]] == ["passed"] * 8
+    assert [s["status"] for s in detail["steps"]] == ["passed"] * 7
     obs0 = detail["steps"][0]["observation"]
     assert obs0["found"] == 3 and obs0["inserted"] == 3
 
@@ -502,10 +502,11 @@ async def test_backwards_clock_keeps_scored_papers_in_the_run(
 
     detail = (await client.get(f"/api/voyages/{run_id}", headers=headers)).json()
     assert detail["status"] == "done", detail
-    assert [s["status"] for s in detail["steps"]] == ["passed"] * 8
+    assert [s["status"] for s in detail["steps"]] == ["passed"] * 7
     # 3 篇候选里 1 篇不相关被淘汰，剩下 2 篇必须一路走到编译，不因时钟回拨掉队
-    assert detail["steps"][2]["observation"]["processed"] == 2  # 取全文
-    assert detail["steps"][3]["observation"]["processed"] == 2  # 编译
+    assert detail["steps"][2]["action"] == "wiki.fetch_compile"
+    assert detail["steps"][2]["observation"]["fetched"] == 2  # 取全文
+    assert detail["steps"][2]["observation"]["succeeded"] == 2  # 写解读
 
     async with get_sessionmaker()() as session:
         rows = await project_paper_rows(session, project_id=project_id)
@@ -534,10 +535,11 @@ async def test_daily_digest_failure_does_not_advance_watermark(client, queue_stu
 
     detail = (await client.get(f"/api/voyages/{run_id}", headers=headers)).json()
     assert detail["status"] == "paused_error", detail
-    assert [step["status"] for step in detail["steps"][:5]] == ["passed"] * 5
-    assert detail["steps"][5]["status"] == "failed"
-    assert detail["steps"][5]["observation"]["error"].startswith("ValueError")
-    assert [step["status"] for step in detail["steps"][6:]] == ["pending", "pending"]
+    assert [step["status"] for step in detail["steps"][:4]] == ["passed"] * 4
+    assert detail["steps"][4]["action"] == "wiki.daily_digest"
+    assert detail["steps"][4]["status"] == "failed"
+    assert detail["steps"][4]["observation"]["error"].startswith("ValueError")
+    assert [step["status"] for step in detail["steps"][5:]] == ["pending", "pending"]
 
     async with get_sessionmaker()() as session:
         from app.services.libraries import get_library_for_project
@@ -922,7 +924,7 @@ async def test_unlimited_bootstrap_uncapped(client, queue_stub, wiki_mocks_big):
 
     detail = (await client.get(f"/api/voyages/{voyage['id']}", headers=headers)).json()
     assert detail["status"] == "done", detail  # 未因预算暂停
-    assert [s["status"] for s in detail["steps"]] == ["passed"] * 8
+    assert [s["status"] for s in detail["steps"]] == ["passed"] * 7
 
     # 检索：分页抓到全部 210 条（旧逻辑 limit=min(200, 10*3)=30）
     obs0 = detail["steps"][0]["observation"]
@@ -934,9 +936,9 @@ async def test_unlimited_bootstrap_uncapped(client, queue_stub, wiki_mocks_big):
     assert score_obs["processed"] == total and score_obs["succeeded"] == total
     assert score_obs["excluded"] == 0  # 全部相关（fake 打 0.88 ≥ 0.6）
     # 抽取/编译：210 篇全部进入（旧逻辑截 min(compile_top_n=5, max_papers=10)=5）
-    assert detail["steps"][2]["observation"]["processed"] == total
-    compile_obs = detail["steps"][3]["observation"]
-    assert compile_obs["processed"] == total and compile_obs["succeeded"] == total
+    compile_obs = detail["steps"][2]["observation"]
+    assert compile_obs["processed"] == total and compile_obs["fetched"] == total
+    assert compile_obs["succeeded"] == total
 
     async with get_sessionmaker()() as session:
         rows = await project_paper_rows(session, project_id=project_id)
@@ -1057,7 +1059,7 @@ async def test_standalone_library_ingest_full_pipeline(client, queue_stub, wiki_
 
     detail = (await client.get(f"/api/voyages/{run_id}", headers=headers)).json()
     assert detail["status"] == "done", detail
-    assert [s["status"] for s in detail["steps"]] == ["passed"] * 8
+    assert [s["status"] for s in detail["steps"]] == ["passed"] * 7
 
     async with get_sessionmaker()() as session:
         library = await session.get(DirectionLibrary, uuid.UUID(library_id))
@@ -1568,8 +1570,7 @@ async def test_snowball_mode_skips_the_arxiv_search(client, queue_stub, wiki_moc
     assert [s["action"] for s in detail["steps"]] == [
         "wiki.snowball",
         "wiki.score_relevance",
-        "wiki.fetch_extract",
-        "wiki.compile",
+        "wiki.fetch_compile",
         "wiki.link_concepts",
         "wiki.daily_digest",
         "wiki.trend_synthesize",
@@ -2484,10 +2485,11 @@ async def test_a_slow_pdf_falls_back_to_the_abstract_without_holding_the_rest(
 
     detail = (await client.get(f"/api/voyages/{run_id}", headers=headers)).json()
     assert detail["status"] == "done", detail
-    fetch_obs = next(s for s in detail["steps"] if s["action"] == "wiki.fetch_extract")[
+    fetch_obs = next(s for s in detail["steps"] if s["action"] == "wiki.fetch_compile")[
         "observation"
     ]
-    assert fetch_obs["processed"] == 2 and fetch_obs["succeeded"] == 2
+    assert fetch_obs["processed"] == 2 and fetch_obs["fetched"] == 2
+    assert fetch_obs["succeeded"] == 2  # 两篇都写了解读
     assert fetch_obs["degraded"] == 1
     assert [f["error"] for f in fetch_obs["failed"]] == ["TimeoutError: "]
     assert sorted(p["pdf"] for p in fetch_obs["fetched_papers"]) == [False, True]
@@ -2497,6 +2499,134 @@ async def test_a_slow_pdf_falls_back_to_the_abstract_without_holding_the_rest(
         # 两篇都写了解读：慢的那篇没有全文，用的是摘要
         assert sorted(m.status for _p, m in rows) == ["compiled", "compiled"]
         assert sorted(p.full_text_path is not None for p, _m in rows) == [False, True]
+
+
+async def test_summaries_start_while_a_slow_pdf_is_still_downloading(
+    client, queue_stub, wiki_mocks, monkeypatch
+):
+    """每篇论文各走各的：一篇 PDF 还在下，另一篇的解读已经写好了。
+
+    慢的那篇要等另一篇的解读写完才下得完——先取完全部全文再写解读的老做法里，这里永远
+    等不到，只能超时退化成摘要。"""
+    from app.agents.voyage import actions_wiki
+
+    fast_summarised = asyncio.Event()
+    real_download = actions_wiki._download_full_text
+    real_compile = actions_wiki.compile_paper
+
+    async def download(arxiv, paper):
+        if "Benchmark" in paper.title:
+            await asyncio.wait_for(fast_summarised.wait(), timeout=5)
+        return await real_download(arxiv, paper)
+
+    async def compile_(paper, **kwargs):
+        result = await real_compile(paper, **kwargs)
+        if "Benchmark" not in paper.title:
+            fast_summarised.set()
+        return result
+
+    monkeypatch.setattr(actions_wiki, "_download_full_text", download)
+    monkeypatch.setattr(actions_wiki, "compile_paper", compile_)
+    project_id, headers, run_id = await _bootstrap_run(client)
+    engine, _bus = _make_engine()
+    await engine.run(run_id)
+
+    detail = (await client.get(f"/api/voyages/{run_id}", headers=headers)).json()
+    assert detail["status"] == "done", detail
+    obs = next(s for s in detail["steps"] if s["action"] == "wiki.fetch_compile")["observation"]
+    assert obs["degraded"] == 0 and obs["failed"] == []
+    assert obs["fetched"] == 2 and obs["succeeded"] == 2
+    assert sorted(p["pdf"] for p in obs["fetched_papers"]) == [True, True]
+    async with get_sessionmaker()() as session:
+        rows = await project_paper_rows(session, project_id=project_id)
+        assert [m.status for _p, m in rows] == ["compiled", "compiled"]
+        assert all(p.full_text_path for p, _m in rows)
+
+
+async def test_a_restart_mid_survey_does_not_redo_finished_papers(
+    client, queue_stub, wiki_mocks, monkeypatch
+):
+    """写解读时 worker 被杀：重启后写好的那篇不再下载、不再写；被打断的那篇全文已经
+    到手，只把解读补上。计数按这一批算，断点前写好的也算在内。"""
+    from collections import Counter
+
+    from app.agents.voyage import actions_wiki
+
+    downloads: Counter[str] = Counter()
+    summaries: Counter[str] = Counter()
+    armed = {"crash": True}
+    real_download = actions_wiki._download_full_text
+    real_compile = actions_wiki.compile_paper
+
+    async def download(arxiv, paper):
+        downloads[paper.title] += 1
+        return await real_download(arxiv, paper)
+
+    async def compile_(paper, **kwargs):
+        summaries[paper.title] += 1
+        if "Benchmark" in paper.title and armed["crash"]:
+            armed["crash"] = False
+            raise asyncio.CancelledError("simulated worker kill")
+        return await real_compile(paper, **kwargs)
+
+    monkeypatch.setattr(actions_wiki, "_download_full_text", download)
+    monkeypatch.setattr(actions_wiki, "compile_paper", compile_)
+    project_id, headers, run_id = await _bootstrap_run(client)
+    engine, _bus = _make_engine()
+    with pytest.raises(asyncio.CancelledError):
+        await engine.run(run_id)
+    async with get_sessionmaker()() as session:
+        rows = await project_paper_rows(session, project_id=project_id)
+        status = {p.title: m.status for p, m in rows}
+    assert sorted(status.values()) == ["compiled", "fetched"]
+    assert status["LLM Scientist Benchmark Suite"] == "fetched"
+
+    engine2, _ = _make_engine()
+    await engine2.resume(run_id)
+    detail = (await client.get(f"/api/voyages/{run_id}", headers=headers)).json()
+    assert detail["status"] == "done", detail
+    assert set(downloads.values()) == {1}  # 每篇只下载一次
+    assert summaries["LLM Scientist Benchmark Suite"] == 2  # 被打断那次 + 补写
+    assert summaries["Autonomous Research Agents via Reinforcement Learning"] == 1
+    obs = next(s for s in detail["steps"] if s["action"] == "wiki.fetch_compile")["observation"]
+    assert obs["fetched"] == 2 and obs["newly_fetched"] == 0
+    assert obs["succeeded"] == 2 and len(obs["compiled_papers"]) == 2
+    async with get_sessionmaker()() as session:
+        voyage = await session.get(VoyageRun, run_id)
+        assert voyage.checkpoint["compiled_count"] == 2
+        rows = await project_paper_rows(session, project_id=project_id)
+        assert [m.status for _p, m in rows] == ["compiled", "compiled"]
+
+
+async def test_each_paper_is_indexed_as_soon_as_its_summary_is_written(
+    client, queue_stub, wiki_mocks
+):
+    """有向量空间时，写完解读的论文当场建好索引（论文向量 + 全文分段向量），不等最后一步；
+    调研进度里能数到。"""
+    from app.services.chunks import count_searchable_papers
+    from app.services.embedding import embed_documents
+
+    async with get_sessionmaker()() as session:
+        await embed_documents(session, ["seed the embedding space"])
+        await session.commit()
+    project_id, headers, run_id = await _bootstrap_run(client)
+    engine, _bus = _make_engine()
+    await engine.run(run_id)
+
+    detail = (await client.get(f"/api/voyages/{run_id}", headers=headers)).json()
+    assert detail["status"] == "done", detail
+    obs = next(s for s in detail["steps"] if s["action"] == "wiki.fetch_compile")["observation"]
+    assert obs["indexed"] == 2
+    link_obs = next(s for s in detail["steps"] if s["action"] == "wiki.link_concepts")[
+        "observation"
+    ]
+    assert link_obs["embedded"] == 0 and link_obs["chunks_embedded"] == 0  # 没有欠账可补
+    async with get_sessionmaker()() as session:
+        rows = await project_paper_rows(session, project_id=project_id)
+        library_id = rows[0][1].library_id
+        assert await count_searchable_papers(
+            session, library_id=library_id, statuses=("compiled",)
+        ) == 2
 
 
 async def test_a_summary_that_cannot_be_written_is_recorded_not_dropped(
@@ -2520,8 +2650,11 @@ async def test_a_summary_that_cannot_be_written_is_recorded_not_dropped(
     await engine.run(run_id)
 
     detail = (await client.get(f"/api/voyages/{run_id}", headers=headers)).json()
-    compile_obs = next(s for s in detail["steps"] if s["action"] == "wiki.compile")["observation"]
+    compile_obs = next(s for s in detail["steps"] if s["action"] == "wiki.fetch_compile")[
+        "observation"
+    ]
     assert compile_obs["succeeded"] == 1 and len(compile_obs["failed"]) == 1
+    assert compile_obs["summarise_failed"] == 1
     async with get_sessionmaker()() as session:
         voyage = await session.get(VoyageRun, run_id)
         failed_ids = voyage.checkpoint["compile_failed"]

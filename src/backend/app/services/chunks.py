@@ -292,6 +292,33 @@ def missing_chunk_vector(space: EmbeddingSpace | None):
     )
 
 
+async def count_searchable_papers(
+    session: AsyncSession, *, library_id: uuid.UUID, statuses: tuple[str, ...]
+) -> int:
+    """库里这些状态的论文中，整篇已可检索的篇数：有分段、且每个分段在激活空间下都有向量。
+
+    给调研进度的「建好索引」用。还没有激活空间（一条向量都没建过）时是 0。
+    """
+    space = await active_space(session)
+    if space is None:
+        return 0
+    has_chunk = exists().where(PaperChunk.paper_id == LibraryPaper.paper_id)
+    missing = exists().where(
+        PaperChunk.paper_id == LibraryPaper.paper_id, missing_chunk_vector(space)
+    )
+    stmt = (
+        select(func.count())
+        .select_from(LibraryPaper)
+        .where(
+            LibraryPaper.library_id == library_id,
+            LibraryPaper.status.in_(statuses),
+            has_chunk,
+            ~missing,
+        )
+    )
+    return int((await session.execute(stmt)).scalar_one())
+
+
 async def embed_pending_chunks(
     session: AsyncSession,
     *,
@@ -345,10 +372,12 @@ async def embed_pending_chunks_for_papers(
     project_id: uuid.UUID | None = None,
     voyage_id: uuid.UUID | None = None,
     limit: int = 2000,
+    library_id: uuid.UUID | None = None,
 ) -> tuple[int, str | None]:
     """按论文集合批量补齐缺失的分段向量（不 join 方向库），返回 (成功条数, 错误说明|None)。
 
     用于「可选全文索引」按 scope 论文集合建索引；记账归 user_id（不记方向库账）。
+    库同步逐篇建索引时传 ``library_id``，记那个库的账（同 embed_pending_chunks）。
     """
     if not paper_ids:
         return 0, None
@@ -376,6 +405,7 @@ async def embed_pending_chunks_for_papers(
         llm=llm,
         user_id=user_id,
         project_id=project_id,
+        library_id=library_id,
         voyage_id=voyage_id,
     )
 

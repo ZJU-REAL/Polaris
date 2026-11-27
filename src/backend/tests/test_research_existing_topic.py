@@ -44,8 +44,7 @@ TOPIC_STATEMENT = "可验证的 agent 工作流：原来课题上写的一句话
 FULL_PLAN = [
     "wiki.search_candidates",
     "wiki.score_relevance",
-    "wiki.fetch_extract",
-    "wiki.compile",
+    "wiki.fetch_compile",
     "wiki.link_concepts",
     "wiki.daily_digest",
     "wiki.trend_synthesize",

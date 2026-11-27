@@ -587,6 +587,8 @@ async def test_one_direction_runs_from_post_to_ideas(client, live_queue, literat
         "summarised": 6,
         "to_summarise": 6,
         "summarise_failed": 0,
+        "full_text": 6,  # 取全文这一段做完的
+        "indexed": 6,  # 写好解读、整篇建好检索索引的
     }
     assert len(survey["top_papers"]) == 6
     assert survey["top_papers"][0]["title"].startswith("Verifiable Agent Workflow Study")
@@ -1096,12 +1098,12 @@ async def test_failed_survey_step_needs_attention_and_retry_resumes_it(
 
     from app.agents.voyage import actions as actions_registry
 
-    real = actions_registry.get_action("wiki.compile")
+    real = actions_registry.get_action("wiki.fetch_compile")
 
     async def _boom(ctx, params):
         raise ValueError("compile exploded")
 
-    monkeypatch.setitem(actions_registry._REGISTRY, "wiki.compile", _boom)  # noqa: SLF001
+    monkeypatch.setitem(actions_registry._REGISTRY, "wiki.fetch_compile", _boom)  # noqa: SLF001
     await worker_tasks.run_voyage(_ctx(queue_stub), survey_id)
     run = await _run_row(run_id)
     assert run.status == "needs_attention" and run.attention["code"] == "SURVEY_FAILED"
@@ -1112,7 +1114,7 @@ async def test_failed_survey_step_needs_attention_and_retry_resumes_it(
     assert detail["last_error"]["code"] and detail["last_error"]["transient"] is False
     assert detail["next_retry_at"] is None and detail["retry_attempt"] == 0
 
-    monkeypatch.setitem(actions_registry._REGISTRY, "wiki.compile", real)  # noqa: SLF001
+    monkeypatch.setitem(actions_registry._REGISTRY, "wiki.fetch_compile", real)  # noqa: SLF001
     resp = await client.post(f"/api/research/{run_id}/retry", headers=headers)
     assert resp.status_code == 200 and resp.json()["status"] == "running"
     assert queue_stub.jobs[-1] == ("resume_voyage", (survey_id,), {})

@@ -535,11 +535,12 @@ Take an arXiv paper that a library sync picks up. Each step names the table it t
 2. **Scored.** `wiki.score_relevance` writes `relevance_score` and moves the membership to `scored`
    (or `excluded`).
    → `library_papers`
-3. **PDF and full text.** `wiki.fetch_extract` downloads the PDF, extracts the text, chunks it, and
+3. **PDF and full text.** `wiki.fetch_compile` (steps 3–5 run per paper inside it; older
+   plans split them into `wiki.fetch_extract` and `wiki.compile`) downloads the PDF, extracts the text, chunks it, and
    pulls up to 12 figure candidates into `papers.figures` with `important=false`, `caption=null`.
    Membership → `fetched`.
    → `papers` (`pdf_path`, `full_text_path`, `figures`), `paper_chunks`
-4. **Figures judged.** At the start of `wiki.compile`, `annotate_figures()` sends the candidate
+4. **Figures judged.** Before the paper is summarised, `annotate_figures()` sends the candidate
    images to the `librarian` stage; 2–6 come back flagged `important` with a `kind` and a Chinese
    caption. On failure, the four largest are flagged instead.
    → `papers.figures`

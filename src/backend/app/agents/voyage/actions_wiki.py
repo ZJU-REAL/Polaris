@@ -2,8 +2,11 @@
 
 流水线（docs/task-system.md §7（原 api-m2.md §7））：
     wiki.search_candidates → wiki.snowball → wiki.score_relevance →
-    wiki.fetch_extract → wiki.compile → wiki.link_concepts → wiki.daily_digest →
+    wiki.fetch_compile → wiki.link_concepts → wiki.daily_digest →
     wiki.trend_synthesize → wiki.update_watermark
+
+``wiki.fetch_compile`` 让每篇论文各自走「取全文 → 写解读 → 建索引」；以前的
+``wiki.fetch_extract`` + ``wiki.compile`` 两步仍注册着（存量计划续跑、补写解读用）。
 
 健壮性约定：
 - 每篇论文独立 try/except，单篇失败不打断批处理；observation 汇总
@@ -45,6 +48,7 @@ from app.services.affiliations import (
 )
 from app.services.chunks import (
     embed_pending_chunks,
+    embed_pending_chunks_for_papers,
     ensure_paper_chunks,
     sync_abstract_chunk_vectors,
 )
@@ -1904,8 +1908,143 @@ async def _download_full_text(arxiv: Any, paper: Paper) -> tuple[Path, Path]:
     return pdf_path, txt_path
 
 
+async def _backfill_published_dates(arxiv: Any, papers: list[Paper]) -> None:
+    """发表日期回填：雪球/DOI 来源的论文只有年份，arXiv 能查到精确日期（时间线/趋势视图用）。
+
+    只改内存对象，由调用方 commit；尽力而为，失败只记日志。
+    """
+    need_dates = [p for p in papers if p.published_at is None and p.arxiv_id]
+    if not need_dates:
+        return
+    try:
+        # 分批查（每批 100）：最大化模式下待回填论文可达数百上千，单次 id_list
+        # 会超 URL 长度/arXiv 单请求上限
+        entries = []
+        for i in range(0, len(need_dates), 100):
+            entries.extend(await arxiv.fetch_by_ids([p.arxiv_id for p in need_dates[i : i + 100]]))
+        by_aid = {e.get("arxiv_id"): e for e in entries if e.get("arxiv_id")}
+        for p in need_dates:
+            entry = by_aid.get(p.arxiv_id)
+            if entry:
+                p.published_at = _parse_iso(entry.get("published"))
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 — 日期回填尽力而为
+        logger.warning("published_at backfill failed", exc_info=True)
+
+
+async def _fetch_one_paper(
+    ctx: ActionContext,
+    arxiv: Any,
+    paper_id: uuid.UUID,
+    membership_id: uuid.UUID,
+    *,
+    billing_user_id: uuid.UUID | None,
+    affil_mode: str,
+    library_id: uuid.UUID,
+) -> dict[str, Any] | None:
+    """单篇：独立 session 重新加载 → 取全文（限时）→ 机构 → 分段 → 候选图 → commit。
+
+    成功后成员行变成 ``fetched``；不是 ``scored`` 的（已处理过，断点续跑）返回 None。
+    """
+    degraded = False
+    failed: list[dict[str, str]] = []
+    async with get_sessionmaker()() as session:
+        membership = await session.get(LibraryPaper, membership_id)
+        paper = await session.get(Paper, paper_id)
+        if membership is None or paper is None or membership.status != "scored":
+            return None  # 已处理过（断点续跑）：幂等跳过
+        try:
+            if paper.full_text_path is None and paper.arxiv_id:
+                pdf_path, txt_path = await asyncio.wait_for(
+                    _download_full_text(arxiv, paper), timeout=_PDF_TIME_BUDGET_S
+                )
+                paper.pdf_path = str(pdf_path)
+                paper.full_text_path = str(txt_path)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 — 下载/抽取失败或超时：降级用摘要
+            degraded = True
+            failed.append({"id": str(paper.id), "error": f"{type(e).__name__}: {e}"})
+        # 发表机构补充（高级检索用）：on_add 模式下优先 LLM 从全文标题页逐位作者解析
+        # 机构（extract 内部已带失败兜底，返回 None 不写入）；on_compile 模式跳过该
+        # 专门调用（改折叠进 wiki.compile）。失败不影响主流程
+        if affil_mode == "on_add" and not paper.affiliations and paper.full_text_path:
+            mapping = await extract_author_affiliations_llm(
+                paper,
+                llm=ctx.llm,
+                user_id=billing_user_id,
+                project_id=ctx.run.project_id,
+                library_id=library_id,
+                voyage_id=ctx.run.id,
+            )
+            apply_author_affiliations(paper, mapping)
+        # OpenAlex 反查兜底（无全文 / LLM 未给机构 / on_compile 模式）：OpenAlex 的
+        # authors 已带机构，用 apply_author_affiliations 逐位对齐并汇总 paper.affiliations。
+        # DOI 论文发表日期缺失时也要反查一次（走不了上面的 arXiv 回填）。
+        need_date = paper.published_at is None and not paper.arxiv_id
+        if (not paper.affiliations or need_date) and (paper.arxiv_id or paper.doi):
+            try:
+                openalex = literature_sources.require_source(
+                    "openalex", client=get_openalex_client()
+                )
+                meta = (
+                    await openalex.resolve("arxiv", paper.arxiv_id)
+                    if paper.arxiv_id
+                    else await openalex.resolve("doi", paper.doi)
+                )
+                if not paper.affiliations:
+                    apply_author_affiliations(paper, (meta or {}).get("authors"))
+                if paper.published_at is None:
+                    paper.published_at = _parse_iso((meta or {}).get("published"))
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 — 机构补充尽力而为
+                logger.warning("affiliation enrich failed for %s", paper.id, exc_info=True)
+        # 分段索引（文献问答/idea 生成的知识底座）；失败不影响主流程。
+        # 有全文按全文切、没全文建「标题 + 摘要」兜底块；内容池命中的论文可能已有
+        # 全文分段（其他方向建的），有则直接复用不重建
+        try:
+            await ensure_paper_chunks(session, paper)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            failed.append({"id": str(paper.id), "error": f"chunks: {type(e).__name__}: {e}"})
+        # 分段写完先提交：后面的抽图是几秒到几十秒的 CPU 活，别让并发的其他论文
+        # 一直等这把写锁
+        await session.commit()
+        # 顺带提取候选图（基础信息 caption=null；筛选注释在 wiki.compile 后做）；
+        # 失败不影响全文流程
+        if paper.pdf_path and paper.figures is None:
+            try:
+                candidates = await extract_figures(str(paper.id), Path(paper.pdf_path))
+                paper.figures = [c | {"caption": None, "important": False} for c in candidates]
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                failed.append({"id": str(paper.id), "error": f"figures: {type(e).__name__}: {e}"})
+        membership.status = "fetched"  # 无全文也进入编译（退化用摘要）
+        await session.commit()
+        # 常驻文件投影（#719）：PDF 到手即建可辨认别名；幂等（已投影则秒过），
+        # best-effort 不进 failed——投影失败不该算这篇论文抽取失败
+        file_projection.project_paper_pdf(paper)
+        return {"degraded": degraded, "failed": failed}
+
+
+async def _papers_with_pdf(paper_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    if not paper_ids:
+        return set()
+    async with get_sessionmaker()() as session:
+        rows = await session.execute(
+            select(Paper.id).where(Paper.id.in_(paper_ids), Paper.pdf_path.is_not(None))
+        )
+        return set(rows.scalars().all())
+
+
 @register("wiki.fetch_extract")
 async def fetch_extract(ctx: ActionContext, params: dict[str, Any]) -> dict[str, Any]:
+    """只取全文（不写解读）。新建的计划改走 ``wiki.fetch_compile``；保留给计划里还写着
+    这一步的存量任务续跑。"""
     knobs = _knobs(ctx)
     top_n = _compile_limit(knobs)
     arxiv = literature_sources.require_source("arxiv", client=get_arxiv_client())
@@ -1928,120 +2067,26 @@ async def fetch_extract(ctx: ActionContext, params: dict[str, Any]) -> dict[str,
         pairs = (await session.execute(stmt.where(_scored_in_this_run(ctx)))).all()
         papers = [p for p, _ in pairs]
         membership_of = {p.id: m for p, m in pairs}
-        # 发表日期回填：雪球/DOI 来源的论文只有年份，arXiv 能查到精确日期（时间线/趋势视图用）
-        need_dates = [p for p in papers if p.published_at is None and p.arxiv_id]
-        if need_dates:
-            try:
-                # 分批查（每批 100）：最大化模式下待回填论文可达数百上千，单次 id_list
-                # 会超 URL 长度/arXiv 单请求上限
-                entries = []
-                for i in range(0, len(need_dates), 100):
-                    entries.extend(
-                        await arxiv.fetch_by_ids([p.arxiv_id for p in need_dates[i : i + 100]])
-                    )
-                by_aid = {e.get("arxiv_id"): e for e in entries if e.get("arxiv_id")}
-                for p in need_dates:
-                    entry = by_aid.get(p.arxiv_id)
-                    if entry:
-                        p.published_at = _parse_iso(entry.get("published"))
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # noqa: BLE001 — 日期回填尽力而为
-                logger.warning("published_at backfill failed", exc_info=True)
+        await _backfill_published_dates(arxiv, papers)
         await session.commit()
         targets = [(p.id, membership_of[p.id].id) for p in papers]
         briefs = [{"id": str(p.id), "title": p.title} for p in papers[:_OBS_LIST_CAP]]
         library_id = library.id
 
-    async def fetch_one(paper_id: uuid.UUID, membership_id: uuid.UUID) -> dict[str, Any] | None:
-        """单篇：独立 session 重新加载 → 取全文（限时）→ 机构 → 分段 → 候选图 → commit。"""
-        degraded = False
-        failed: list[dict[str, str]] = []
-        async with get_sessionmaker()() as session:
-            membership = await session.get(LibraryPaper, membership_id)
-            paper = await session.get(Paper, paper_id)
-            if membership is None or paper is None or membership.status != "scored":
-                return None  # 已处理过（断点续跑）：幂等跳过
-            try:
-                if paper.full_text_path is None and paper.arxiv_id:
-                    pdf_path, txt_path = await asyncio.wait_for(
-                        _download_full_text(arxiv, paper), timeout=_PDF_TIME_BUDGET_S
-                    )
-                    paper.pdf_path = str(pdf_path)
-                    paper.full_text_path = str(txt_path)
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:  # noqa: BLE001 — 下载/抽取失败或超时：降级用摘要
-                degraded = True
-                failed.append({"id": str(paper.id), "error": f"{type(e).__name__}: {e}"})
-            # 发表机构补充（高级检索用）：on_add 模式下优先 LLM 从全文标题页逐位作者解析
-            # 机构（extract 内部已带失败兜底，返回 None 不写入）；on_compile 模式跳过该
-            # 专门调用（改折叠进 wiki.compile）。失败不影响主流程
-            if affil_mode == "on_add" and not paper.affiliations and paper.full_text_path:
-                mapping = await extract_author_affiliations_llm(
-                    paper,
-                    llm=ctx.llm,
-                    user_id=billing_user_id,
-                    project_id=ctx.run.project_id,
-                    library_id=library_id,
-                    voyage_id=ctx.run.id,
-                )
-                apply_author_affiliations(paper, mapping)
-            # OpenAlex 反查兜底（无全文 / LLM 未给机构 / on_compile 模式）：OpenAlex 的
-            # authors 已带机构，用 apply_author_affiliations 逐位对齐并汇总 paper.affiliations。
-            # DOI 论文发表日期缺失时也要反查一次（走不了上面的 arXiv 回填）。
-            need_date = paper.published_at is None and not paper.arxiv_id
-            if (not paper.affiliations or need_date) and (paper.arxiv_id or paper.doi):
-                try:
-                    openalex = literature_sources.require_source(
-                        "openalex", client=get_openalex_client()
-                    )
-                    meta = (
-                        await openalex.resolve("arxiv", paper.arxiv_id)
-                        if paper.arxiv_id
-                        else await openalex.resolve("doi", paper.doi)
-                    )
-                    if not paper.affiliations:
-                        apply_author_affiliations(paper, (meta or {}).get("authors"))
-                    if paper.published_at is None:
-                        paper.published_at = _parse_iso((meta or {}).get("published"))
-                except asyncio.CancelledError:
-                    raise
-                except Exception:  # noqa: BLE001 — 机构补充尽力而为
-                    logger.warning("affiliation enrich failed for %s", paper.id, exc_info=True)
-            # 分段索引（文献问答/idea 生成的知识底座）；失败不影响主流程。
-            # 有全文按全文切、没全文建「标题 + 摘要」兜底块；内容池命中的论文可能已有
-            # 全文分段（其他方向建的），有则直接复用不重建
-            try:
-                await ensure_paper_chunks(session, paper)
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:  # noqa: BLE001
-                failed.append({"id": str(paper.id), "error": f"chunks: {type(e).__name__}: {e}"})
-            # 分段写完先提交：后面的抽图是几秒到几十秒的 CPU 活，别让并发的其他论文
-            # 一直等这把写锁
-            await session.commit()
-            # 顺带提取候选图（基础信息 caption=null；筛选注释在 wiki.compile 后做）；
-            # 失败不影响全文流程
-            if paper.pdf_path and paper.figures is None:
-                try:
-                    candidates = await extract_figures(str(paper.id), Path(paper.pdf_path))
-                    paper.figures = [c | {"caption": None, "important": False} for c in candidates]
-                except asyncio.CancelledError:
-                    raise
-                except Exception as e:  # noqa: BLE001
-                    failed.append(
-                        {"id": str(paper.id), "error": f"figures: {type(e).__name__}: {e}"}
-                    )
-            membership.status = "fetched"  # 无全文也进入编译（退化用摘要）
-            await session.commit()
-            # 常驻文件投影（#719）：PDF 到手即建可辨认别名；幂等（已投影则秒过），
-            # best-effort 不进 failed——投影失败不该算这篇论文抽取失败
-            file_projection.project_paper_pdf(paper)
-            return {"degraded": degraded, "failed": failed}
-
     results = await _gather_bounded(
-        _FETCH_CONCURRENCY, [fetch_one(pid, mid) for pid, mid in targets]
+        _FETCH_CONCURRENCY,
+        [
+            _fetch_one_paper(
+                ctx,
+                arxiv,
+                pid,
+                mid,
+                billing_user_id=billing_user_id,
+                affil_mode=affil_mode,
+                library_id=library_id,
+            )
+            for pid, mid in targets
+        ],
     )
     _reraise_if_cancelled(results)
     fetched = 0
@@ -2057,19 +2102,7 @@ async def fetch_extract(ctx: ActionContext, params: dict[str, Any]) -> dict[str,
         degraded += int(result["degraded"])
         failed.extend(result["failed"])
 
-    async with get_sessionmaker()() as session:
-        pdf_ids = set(
-            (
-                await session.execute(
-                    select(Paper.id).where(
-                        Paper.id.in_([pid for pid, _ in targets]), Paper.pdf_path.is_not(None)
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-
+    pdf_ids = await _papers_with_pdf([pid for pid, _ in targets])
     return {
         "processed": len(targets),
         "succeeded": fetched,
@@ -2082,8 +2115,88 @@ async def fetch_extract(ctx: ActionContext, params: dict[str, Any]) -> dict[str,
 # ---- 5. Librarian 图文编译（LLM stage=librarian 多模态，全文优先，中文 wiki 页） ----
 
 
+async def _compile_one_paper(
+    ctx: ActionContext,
+    membership_id: uuid.UUID,
+    *,
+    billing_user_id: uuid.UUID | None,
+    guidance: str,
+    progress: dict[str, int],
+    total: int,
+) -> dict[str, Any] | None:
+    """单篇编译：独立 session 重新加载 → 挑图注释 → 图文编译 → 自行 commit。
+
+    成功后成员行变成 ``compiled``；不是 ``fetched`` 的（竞态/已处理）返回 None；
+    编译失败原样抛出（成员行留在 ``fetched``，之后可补写）。
+    """
+    project_id = ctx.run.project_id
+    async with get_sessionmaker()() as session:
+        membership = await session.get(LibraryPaper, membership_id)
+        if membership is None or membership.status != "fetched":
+            return None  # 竞态/已处理：幂等跳过（正常流不会命中）
+        paper = await session.get(Paper, membership.paper_id)
+        if paper is None:
+            return None
+        affil_mode = await get_affiliation_extraction_mode(session)
+        progress["n"] += 1
+        await ctx.log(f"📖 精读编译 {progress['n']}/{total}：{paper.title}")
+        # ① 编译前筛选注释论文图（stage=librarian 多模态）：图文编译要用重要图；
+        #    失败仅 log（annotate 内部已带降级），不影响编译。annotate 只改内存对象，
+        #    由本任务的 session commit。
+        if paper.figures and not figures_annotated(paper.figures):
+            try:
+                await annotate_figures(
+                    paper,
+                    paper.figures,
+                    llm=ctx.llm,
+                    user_id=billing_user_id,
+                    project_id=project_id,
+                    library_id=membership.library_id,
+                    voyage_id=ctx.run.id,
+                )
+                await session.commit()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                logger.warning("figure annotation failed for paper %s", paper.id, exc_info=True)
+        # ② 图文编译（重要图 ≤4 张随 prompt 送入）+ ③ 无效 ![[fig:N]] 标记剥除。
+        #    on_compile 模式且尚无机构时顺带带回作者↔机构映射（省一次专门调用）。
+        collect_affs = affil_mode == "on_compile" and not paper.affiliations
+        compiled = await compile_paper(
+            paper,
+            session=session,
+            llm=ctx.llm,
+            user_id=billing_user_id,
+            project_id=project_id,
+            library_id=membership.library_id,
+            voyage_id=ctx.run.id,
+            extra_guidance=guidance,
+            collect_affiliations=collect_affs,
+        )
+        # 解读全平台一份：写 paper_wikis（已有则覆盖成本次结果）。编译者记发起
+        # 本次同步的人
+        await upsert_wiki(
+            session,
+            paper=paper,
+            content=compiled.content,
+            evidence=compiled.evidence,
+            model=compiled.model or None,
+            compiled_by=ctx.run.created_by,
+        )
+        membership.status = "compiled"
+        if compiled.author_affiliations and not paper.affiliations:
+            apply_author_affiliations(paper, compiled.author_affiliations)
+        await session.commit()
+        await ctx.log(
+            f"✓ 完成 {progress['n']}/{total}：{paper.title[:50]}（{len(compiled.content)} 字）",
+            level="success",
+        )
+        return {"id": str(paper.id), "title": paper.title}
+
+
 @register("wiki.compile")
 async def compile_wiki(ctx: ActionContext, params: dict[str, Any]) -> dict[str, Any]:
+    """只写解读：补写解读任务（compile_only）用它；也留给计划里还写着这一步的存量任务。"""
     knobs = _knobs(ctx)
     top_n = _compile_limit(knobs)
 
@@ -2114,72 +2227,16 @@ async def compile_wiki(ctx: ActionContext, params: dict[str, Any]) -> dict[str, 
     guidance = ctx.workflow_guidance("wiki.compile")
     total = len(membership_ids)
     progress = {"n": 0}
-    project_id = ctx.run.project_id
 
-    async def compile_one(membership_id: uuid.UUID) -> dict[str, Any] | None:
-        """单篇编译：独立 session 重新加载 → 挑图注释 → 图文编译 → 自行 commit。"""
-        async with get_sessionmaker()() as session:
-            membership = await session.get(LibraryPaper, membership_id)
-            if membership is None or membership.status != "fetched":
-                return None  # 竞态/已处理：幂等跳过（正常流不会命中）
-            paper = await session.get(Paper, membership.paper_id)
-            if paper is None:
-                return None
-            affil_mode = await get_affiliation_extraction_mode(session)
-            progress["n"] += 1
-            await ctx.log(f"📖 精读编译 {progress['n']}/{total}：{paper.title}")
-            # ① 编译前筛选注释论文图（stage=librarian 多模态）：图文编译要用重要图；
-            #    失败仅 log（annotate 内部已带降级），不影响编译。annotate 只改内存对象，
-            #    由本任务的 session commit。
-            if paper.figures and not figures_annotated(paper.figures):
-                try:
-                    await annotate_figures(
-                        paper,
-                        paper.figures,
-                        llm=ctx.llm,
-                        user_id=billing_user_id,
-                        project_id=project_id,
-                        library_id=membership.library_id,
-                        voyage_id=ctx.run.id,
-                    )
-                    await session.commit()
-                except asyncio.CancelledError:
-                    raise
-                except Exception:  # noqa: BLE001
-                    logger.warning("figure annotation failed for paper %s", paper.id, exc_info=True)
-            # ② 图文编译（重要图 ≤4 张随 prompt 送入）+ ③ 无效 ![[fig:N]] 标记剥除。
-            #    on_compile 模式且尚无机构时顺带带回作者↔机构映射（省一次专门调用）。
-            collect_affs = affil_mode == "on_compile" and not paper.affiliations
-            compiled = await compile_paper(
-                paper,
-                session=session,
-                llm=ctx.llm,
-                user_id=billing_user_id,
-                project_id=project_id,
-                library_id=membership.library_id,
-                voyage_id=ctx.run.id,
-                extra_guidance=guidance,
-                collect_affiliations=collect_affs,
-            )
-            # 解读全平台一份：写 paper_wikis（已有则覆盖成本次结果）。编译者记发起
-            # 本次同步的人
-            await upsert_wiki(
-                session,
-                paper=paper,
-                content=compiled.content,
-                evidence=compiled.evidence,
-                model=compiled.model or None,
-                compiled_by=ctx.run.created_by,
-            )
-            membership.status = "compiled"
-            if compiled.author_affiliations and not paper.affiliations:
-                apply_author_affiliations(paper, compiled.author_affiliations)
-            await session.commit()
-            await ctx.log(
-                f"✓ 完成 {progress['n']}/{total}：{paper.title[:50]}（{len(compiled.content)} 字）",
-                level="success",
-            )
-            return {"id": str(paper.id), "title": paper.title}
+    def compile_one(membership_id: uuid.UUID) -> Any:
+        return _compile_one_paper(
+            ctx,
+            membership_id,
+            billing_user_id=billing_user_id,
+            guidance=guidance,
+            progress=progress,
+            total=total,
+        )
 
     results = await _gather_bounded(_LLM_CONCURRENCY, [compile_one(mid) for mid in membership_ids])
     _reraise_if_cancelled(results)  # worker 被杀须上抛，不当作单篇失败
@@ -2222,6 +2279,244 @@ async def compile_wiki(ctx: ActionContext, params: dict[str, Any]) -> dict[str, 
         "processed": len(paper_ids),
         "succeeded": compiled,
         "compiled_papers": compiled_brief,
+        "failed": failed,
+    }
+
+
+# ---- 4+5. 逐篇流水：取全文 → 写解读 → 建索引 ----
+
+
+async def _index_paper(
+    ctx: ActionContext,
+    paper_id: uuid.UUID,
+    *,
+    library_id: uuid.UUID,
+    billing_user_id: uuid.UUID | None,
+) -> bool:
+    """给一篇论文建检索索引：论文级向量 + 摘要兜底块向量 + 全文分段向量。
+
+    返回这篇现在是否整篇可检索。平台还没有向量空间时不做——第一批嵌入定下空间，几篇
+    并发去定会撞车——留给 ``wiki.link_concepts`` 整批补；嵌入失败同样留给它补，不算
+    这篇论文失败。
+    """
+    async with get_sessionmaker()() as session:
+        space = await active_space(session)
+        paper = await session.get(Paper, paper_id)
+        if space is None or paper is None:
+            return False
+        try:
+            need_vector = not await papers_with_vector(session, [paper_id], space)
+            await session.commit()  # 上面只读：调嵌入接口之前不留事务
+            if need_vector:
+                vectors, batch_space = await embed_documents(
+                    session,
+                    [paper_embedding_text(paper)],
+                    user_id=billing_user_id,
+                    project_id=ctx.run.project_id,
+                    library_id=library_id,
+                    voyage_id=ctx.run.id,
+                )
+                await upsert_paper_vector(session, paper_id, vectors[0], batch_space)
+            await sync_abstract_chunk_vectors(session, paper_ids=[paper_id])
+            await session.commit()
+            _embedded, error = await embed_pending_chunks_for_papers(
+                session,
+                paper_ids=[paper_id],
+                llm=ctx.llm,
+                user_id=billing_user_id,
+                project_id=ctx.run.project_id,
+                library_id=library_id,
+                voyage_id=ctx.run.id,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — 索引失败留给 link_concepts 整批补
+            await session.rollback()
+            logger.warning("indexing paper %s failed", paper_id, exc_info=True)
+            return False
+        return error is None
+
+
+@register("wiki.fetch_compile")
+async def fetch_compile(ctx: ActionContext, params: dict[str, Any]) -> dict[str, Any]:
+    """取全文、写解读、建索引，每篇论文各走各的。
+
+    以前是两步：全部论文的 PDF 都取完（一篇慢 PDF 能卡满 120 秒）才开始写第一篇解读。
+    现在每篇取到全文（或超时退化成摘要）就去排队写解读，写完就建索引；下载和写解读
+    各有各的并发上限（模型请求同时在途的数再由 provider 那道自适应的闸管，见
+    core/llm/concurrency.py），快的论文不等慢的。
+
+    断点续跑按成员行状态：``scored`` 从取全文开始，``fetched`` 直接写解读，
+    ``compiled`` 只补索引。一批的范围按本次打分收下、相关度最高的 top-N 定（含已做完的），
+    所以重跑既不重做、也不会因为做完的那几篇让出名额而多捞论文。
+    """
+    knobs = _knobs(ctx)
+    top_n = _compile_limit(knobs)
+    arxiv = literature_sources.require_source("arxiv", client=get_arxiv_client())
+
+    async with get_sessionmaker()() as session:
+        library = await _resolve_library(session, ctx)
+        if library is None:
+            raise ValueError(f"library not found for run: {ctx.run.id}")
+        library_id = library.id
+        billing_user_id = _ingest_billing_owner(library)
+        affil_mode = await get_affiliation_extraction_mode(session)
+        stmt = (
+            select(Paper, LibraryPaper)
+            .join(LibraryPaper, LibraryPaper.paper_id == Paper.id)
+            .where(
+                LibraryPaper.library_id == library.id,
+                LibraryPaper.status.in_(PAPER_STATUS_GROUPS["library"]),
+                _scored_in_this_run(ctx),
+            )
+            .order_by(LibraryPaper.relevance_score.desc().nulls_last(), Paper.id)
+            .limit(top_n)
+        )
+        pairs = (await session.execute(stmt)).all()
+        await _backfill_published_dates(
+            arxiv, [p for p, m in pairs if m.status in PAPER_STATUS_GROUPS["pending_compile"]]
+        )
+        await session.commit()
+        targets = [(p.id, m.id, m.status) for p, m in pairs]
+        briefs = [{"id": str(p.id), "title": p.title} for p, _m in pairs[:_OBS_LIST_CAP]]
+        title_of = {p.id: p.title for p, _m in pairs}
+
+    guidance = ctx.workflow_guidance("wiki.compile")
+    fetch_slots = asyncio.Semaphore(_FETCH_CONCURRENCY)
+    model_slots = asyncio.Semaphore(_LLM_CONCURRENCY)
+    progress = {"n": 0}
+    total = sum(1 for *_ids, status in targets if status in PAPER_STATUS_GROUPS["pending_compile"])
+
+    async def summarise(membership_id: uuid.UUID) -> dict[str, Any] | BaseException | None:
+        async with model_slots:
+            try:
+                return await _compile_one_paper(
+                    ctx,
+                    membership_id,
+                    billing_user_id=billing_user_id,
+                    guidance=guidance,
+                    progress=progress,
+                    total=total,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 — 单篇没写成：记下，批尾再试一次
+                return e
+
+    async def index(paper_id: uuid.UUID) -> bool:
+        return await _index_paper(
+            ctx, paper_id, library_id=library_id, billing_user_id=billing_user_id
+        )
+
+    async def flow(paper_id: uuid.UUID, membership_id: uuid.UUID, status: str) -> dict[str, Any]:
+        out: dict[str, Any] = {"fetch": None, "summary": None, "indexed": False}
+        if status == "scored":
+            async with fetch_slots:
+                try:
+                    out["fetch"] = await _fetch_one_paper(
+                        ctx,
+                        arxiv,
+                        paper_id,
+                        membership_id,
+                        billing_user_id=billing_user_id,
+                        affil_mode=affil_mode,
+                        library_id=library_id,
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:  # noqa: BLE001 — 取全文这一段整个出错：这篇不往下走
+                    out["fetch"] = e
+                    return out
+        if status in PAPER_STATUS_GROUPS["pending_compile"]:
+            out["summary"] = await summarise(membership_id)
+            if not isinstance(out["summary"], dict):
+                return out
+        out["indexed"] = await index(paper_id)
+        return out
+
+    results = await asyncio.gather(
+        *(flow(pid, mid, status) for pid, mid, status in targets), return_exceptions=True
+    )
+    _reraise_if_cancelled(results)
+    # 没写成的解读在这一批最后再试一次（流被网关中途掐断，重来一次多半就好）。全军
+    # 覆没就不试了：那是模型连不上
+    attempted = [
+        i for i, r in enumerate(results) if isinstance(r, dict) and r["summary"] is not None
+    ]
+    retry_at = [i for i in attempted if isinstance(results[i]["summary"], Exception)]
+    if retry_at and len(retry_at) < len(attempted):
+        progress["n"] -= len(retry_at)
+
+        async def again(i: int) -> None:
+            paper_id, membership_id, _status = targets[i]
+            outcome = await summarise(membership_id)
+            results[i]["summary"] = outcome
+            results[i]["indexed"] = isinstance(outcome, dict) and await index(paper_id)
+
+        await asyncio.gather(*(again(i) for i in retry_at))
+
+    newly_fetched = degraded = compiled_now = indexed = 0
+    fetched_total = 0
+    compiled_brief: list[dict[str, str]] = []
+    failed: list[dict[str, str]] = []
+    compile_failed: list[str] = []
+    for (paper_id, _mid, status), result in zip(targets, results, strict=True):
+        if isinstance(result, BaseException):
+            failed.append({"id": str(paper_id), "error": f"{type(result).__name__}: {result}"})
+            continue
+        fetch, summary = result["fetch"], result["summary"]
+        if isinstance(fetch, BaseException):
+            failed.append({"id": str(paper_id), "error": f"{type(fetch).__name__}: {fetch}"})
+            continue
+        if isinstance(fetch, dict):
+            newly_fetched += 1
+            degraded += int(fetch["degraded"])
+            failed.extend(fetch["failed"])
+        fetched_total += 1
+        if isinstance(summary, BaseException):
+            failed.append({"id": str(paper_id), "error": f"{type(summary).__name__}: {summary}"})
+            compile_failed.append(str(paper_id))
+            await ctx.log(f"✗ 编译失败：{paper_id} — {type(summary).__name__}", level="error")
+            continue
+        if isinstance(summary, dict):
+            compiled_now += 1
+        done = summary is not None or status not in PAPER_STATUS_GROUPS["pending_compile"]
+        if done and len(compiled_brief) < _OBS_LIST_CAP:
+            compiled_brief.append(
+                summary
+                if isinstance(summary, dict)
+                else {"id": str(paper_id), "title": title_of[paper_id]}
+            )
+        indexed += int(result["indexed"])
+    summarised = sum(
+        1
+        for (_pid, _mid, status), result in zip(targets, results, strict=True)
+        if isinstance(result, dict)
+        and (
+            isinstance(result["summary"], dict)
+            or (result["summary"] is None and status in PAPER_STATUS_GROUPS["compiled_any"])
+        )
+    )
+
+    # 这一步管这一批的全部解读：重跑时之前已写好的也算在内（断点前那次的计数随崩溃丢了）
+    ctx.checkpoint["compiled_count"] = summarised
+    ctx.checkpoint["compile_failed"] = compile_failed
+    if compiled_now:
+        await file_projection.refresh_library_vault_by_id(library_id)
+    pdf_ids = await _papers_with_pdf([pid for pid, *_ in targets])
+    return {
+        "processed": len(targets),
+        # 取全文：过了这一段的篇数（含之前做完的）与这次新取的篇数
+        "fetched": fetched_total,
+        "newly_fetched": newly_fetched,
+        "degraded": degraded,
+        "fetched_papers": [{**b, "pdf": uuid.UUID(b["id"]) in pdf_ids} for b in briefs],
+        # 写解读：这一批写好的篇数（含之前写好的）
+        "succeeded": summarised,
+        "compiled_papers": compiled_brief,
+        "summarise_failed": len(compile_failed),
+        # 建索引：这次建好、整篇可检索的篇数；没建上的由 wiki.link_concepts 整批补
+        "indexed": indexed,
         "failed": failed,
     }
 

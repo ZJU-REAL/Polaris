@@ -219,8 +219,13 @@ def wiki_plan(run: VoyageRun) -> list[dict[str, Any]]:
     steps = [
         first,
         ("相关性打分（LLM）", "wiki.score_relevance", "候选论文已全部打分或排除"),
-        ("下载 PDF + 抽全文", "wiki.fetch_extract", "top-N 论文全文就绪（失败降级摘要）"),
-        ("Librarian 编译 wiki 页", "wiki.compile", "top-N 论文已生成中文 wiki markdown"),
+        # 每篇论文各自走「取全文 → 写解读 → 建索引」，快的不等慢的 PDF（以前是
+        # wiki.fetch_extract、wiki.compile 两步，存量计划里还有）
+        (
+            "获取全文并写解读",
+            "wiki.fetch_compile",
+            "top-N 论文已取全文（失败降级摘要）并生成解读",
+        ),
         ("概念上链 + embedding", "wiki.link_concepts", "双链概念已 upsert 并关联论文"),
         ("生成每日简报", "wiki.daily_digest", "本次简报已持久化且覆盖保留/排除论文"),
         ("综合滚动趋势", "wiki.trend_synthesize", "滚动趋势快照已更新"),

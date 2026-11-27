@@ -195,6 +195,11 @@ class SurveyProgress(BaseModel):
     to_summarise: int = 0  # 这次打算写解读的篇数
     # 解读没写成的篇数（模型连接反复中断等）：这些论文留在库里，可在论文页补「生成解读」
     summarise_failed: int = 0
+    # 取全文这一段做完的篇数（拿到 PDF 的，和没拿到、改用摘要的）。每篇论文各自往下走，
+    # 所以它和 summarised 会同时在涨
+    full_text: int = 0
+    # 写好解读、且整篇已建好检索索引的篇数
+    indexed: int = 0
 
 
 class TopPaper(BaseModel):
