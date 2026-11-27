@@ -19,7 +19,7 @@ const DailyDigestTab = lazy(() => import('./DailyDigestTab').then((m) => ({ defa
 // 模块级常量存两份文案，渲染时再 tr
 const LABELS: Record<KnowledgeView, { zh: string; en: string; hintZh: string; hintEn: string }> = {
   concepts: { zh: '概念', en: 'Concepts', hintZh: '论文里反复出现的问题、方法和术语', hintEn: 'Problems, methods and terms that recur across papers' },
-  methods: { zh: '方法', en: 'Methods', hintZh: '各篇论文用的方法，可以并排比较', hintEn: 'The methods papers use, side by side' },
+  methods: { zh: '方法', en: 'Methods', hintZh: '每篇论文想解决什么、怎么做的', hintEn: 'What each paper set out to do, and how' },
   graph: { zh: '关系图', en: 'Map', hintZh: '论文和概念之间的关系', hintEn: 'How papers and concepts connect' },
   gaps: { zh: '研究缺口', en: 'Open questions', hintZh: '论文里提到但还没解决的问题', hintEn: 'Problems the papers raise but don’t solve' },
   digest: { zh: '每日简报', en: 'Daily digest', hintZh: '每天新加入论文的简报', hintEn: 'A short brief on each day’s new papers' },

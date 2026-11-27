@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Icon } from '../../components/ui/Icon';
-import { EmptyState } from '../../components/ui/EmptyState';
+import { EmptyState, LoadingState } from '../../components/ui/EmptyState';
 import { toast } from '../../components/ui/Toast';
 import { Markdown, type WikiLinkHandler } from '../../lib/markdown';
 import { api, type ConceptCategory, type ConceptRead, type UnconnectedConceptPair } from '../../lib/api';
-import { clickable } from '../../lib/a11y';
 import { tr } from '../../lib/i18n';
-import { categoryMeta, CONCEPT_CATEGORY, SearchInput, Section, useDebounced } from './shared';
+import { errorText } from '../../lib/errors';
+import { useIsCompact } from '../../lib/useBreakpoint';
+import { PaperRow } from '../shared/PaperRow';
+import { categoryMeta, CONCEPT_CATEGORY, SearchInput, useDebounced } from './shared';
+import { KnBack, KnLinks, KnQuietTabs, KnSection } from './knowledgeParts';
 
 /* ============================================================
-   概念库 Tab：左列表（category 过滤 + 搜索）+ 右详情
-   （定义 + wiki markdown + 引用论文 + 相关概念）。
+   概念：左边列表（搜索 + 类别），右边详情（定义 + 正文 + 提到它的论文 + 相关概念）。
+   和「论文」页签同一套样子，窄屏一次只看一边。
    ============================================================ */
 
 type CategoryFilter = 'all' | ConceptCategory;
@@ -42,54 +45,27 @@ export interface ConceptsTabProps {
 function ConceptRow({ c, active, onClick }: { c: ConceptRead; active: boolean; onClick: () => void }) {
   const meta = categoryMeta(c.category);
   return (
-    <div
+    <PaperRow
+      title={c.name}
+      meta={[tr(meta.zh, meta.en), tr(`${c.paper_count} 篇论文`, c.paper_count === 1 ? '1 paper' : `${c.paper_count} papers`)]}
+      summary={c.definition}
+      active={active}
       onClick={onClick}
-      style={{
-        padding: '11px 16px',
-        cursor: 'pointer',
-        borderBottom: '0.5px solid var(--border)',
-        background: active ? 'var(--accent-soft)' : 'transparent',
-        borderLeft: active ? '2px solid var(--accent)' : '2px solid transparent',
-        transition: 'background 0.12s',
-      }}
-    >
-      <div className="row gap8" style={{ marginBottom: 4 }}>
-        <span className="pill sm" style={{ background: meta.bg, color: meta.c }}>
-          {tr(meta.zh, meta.en)}
-        </span>
-        <span className="mono" style={{ marginLeft: 'auto', fontSize: 10.5, color: 'var(--text-3)' }}>
-          {tr(`${c.paper_count} 篇`, c.paper_count === 1 ? '1 paper' : `${c.paper_count} papers`)}
-        </span>
-      </div>
-      <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.3 }}>{c.name}</div>
-      {c.definition && (
-        <div
-          style={{
-            fontSize: 11.5,
-            color: 'var(--text-3)',
-            marginTop: 3,
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          {c.definition}
-        </div>
-      )}
-    </div>
+      testId="concept-row"
+    />
   );
 }
 
-/** 未连接概念对面板（P2.5 F3）：占用右侧详情区，列出「可能有关联但还没人
-    一起研究」的概念组合与牵线的桥概念；点任一概念名跳回该概念详情。 */
+/** 可能相关的概念组合：两个概念常和同一批概念一起出现，却从没出现在同一篇论文里。
+    占用右侧详情区；点任一概念名跳到它的详情。 */
 function ConceptPairsPane({
   libraryId,
   onOpenConcept,
-  onClose,
+  onBack,
 }: {
   libraryId: string;
   onOpenConcept: (id: string) => void;
-  onClose: () => void;
+  onBack: () => void;
 }) {
   const { data, isLoading, isError } = useQuery({
     queryKey: ['lib-concept-pairs', libraryId],
@@ -99,26 +75,19 @@ function ConceptPairsPane({
   const pairs: UnconnectedConceptPair[] = data ?? [];
 
   return (
-    <div className="scroll fadeup" style={{ overflowY: 'auto', flex: 1, padding: '26px 32px 60px' }}>
-      <div className="row gap8" style={{ marginBottom: 6 }}>
-        <Icon name="sparkle" size={16} style={{ color: 'var(--accent)' }} />
-        <h1 style={{ fontSize: 18, fontWeight: 680, margin: 0, letterSpacing: '-0.01em', flex: 1 }}>
-          {tr('潜在概念组合', 'Unexplored concept pairs')}
-        </h1>
-        <button className="icon-btn" style={{ width: 26, height: 26, borderRadius: 7 }} onClick={onClose}
-          title={tr('返回概念', 'Back to concept')}>
-          <Icon name="x" size={13} />
-        </button>
-      </div>
-      <p className="muted" style={{ fontSize: 12.5, lineHeight: 1.6, margin: '0 0 18px' }}>
+    <div className="scroll fadeup pd-pane" data-testid="concept-pairs">
+      <KnBack onBack={onBack} />
+      <div className="pd-kicker">{tr('概念', 'Concepts')}</div>
+      <h1 className="pd-title">{tr('可能相关的概念组合', 'Concepts that may be related')}</h1>
+      <p className="kn-note" style={{ marginTop: 0 }}>
         {tr(
-          '两个概念常与相同的概念一起出现，却从未出现在同一篇论文中。分数越高越值得一看。',
-          'Two concepts that share neighbours but never appear in the same paper. Higher scores are more promising.',
+          '两个概念常和同一批概念一起出现，却还没有论文同时研究它们。',
+          'They keep company with the same concepts, but no paper studies them together yet.',
         )}
       </p>
 
       {isLoading ? (
-        <div className="empty">{tr('加载中…', 'Loading…')}</div>
+        <LoadingState rows={4} />
       ) : isError ? (
         <EmptyState
           compact
@@ -130,52 +99,55 @@ function ConceptPairsPane({
         <EmptyState
           compact
           icon="layers"
-          title={tr('还没有潜在概念组合', 'No concept pairs yet')}
-          desc={tr('论文和概念多起来后会出现在这里。', 'They appear here once the library has more papers and concepts.')}
+          title={tr('还没有这样的组合', 'No such pairs yet')}
+          desc={tr('论文和概念多起来后会出现。', 'They show up as the library grows.')}
         />
       ) : (
-        <div className="col gap8">
+        <ul className="kn-links" style={{ marginTop: 16, maxWidth: 760 }}>
           {pairs.map((p) => (
-            <div key={`${p.concept_a.id}-${p.concept_c.id}`} className="card" style={{ padding: '12px 14px' }}>
-              <div className="row gap8" style={{ flexWrap: 'wrap' }}>
-                <span className="wikilink" style={{ fontWeight: 650 }} {...clickable(() => onOpenConcept(p.concept_a.id))}>
-                  {p.concept_a.name}
-                </span>
-                <Icon name="link" size={12} style={{ color: 'var(--text-4)' }} />
-                <span className="wikilink" style={{ fontWeight: 650 }} {...clickable(() => onOpenConcept(p.concept_c.id))}>
-                  {p.concept_c.name}
-                </span>
-                <span className="mono" style={{ marginLeft: 'auto', fontSize: 10.5, color: 'var(--text-3)' }}>
-                  {tr(`分数 ${p.strength}`, `Score ${p.strength}`)}
+            <li key={`${p.concept_a.id}-${p.concept_c.id}`} style={{ padding: '10px 2px' }}>
+              <div className="kn-words" style={{ fontWeight: 500 }}>
+                <span>
+                  <button type="button" className="kn-word" onClick={() => onOpenConcept(p.concept_a.id)}>
+                    {p.concept_a.name}
+                  </button>
+                  <span className="kn-word-note">{tr('和', 'and')}</span>{' '}
+                  <button type="button" className="kn-word" onClick={() => onOpenConcept(p.concept_c.id)}>
+                    {p.concept_c.name}
+                  </button>
                 </span>
               </div>
               {p.bridges.length > 0 && (
-                <div className="row gap6 wrap" style={{ marginTop: 8, alignItems: 'center' }}>
-                  <span className="muted" style={{ fontSize: 11.5 }}>{tr('共同相关：', 'Shared:')}</span>
-                  {p.bridges.map((b) => (
-                    <span key={b.id} className="chip" {...clickable(() => onOpenConcept(b.id))}>
-                      {b.name}
-                      <span className="mono" style={{ fontSize: 10, color: 'var(--text-3)', marginLeft: 4 }}>×{b.strength}</span>
+                <div className="kn-source" style={{ marginTop: 2 }}>
+                  {tr('都常和这些一起出现：', 'Both appear with ')}
+                  {p.bridges.slice(0, 5).map((b, i) => (
+                    <span key={b.id}>
+                      {i > 0 && tr('、', ', ')}
+                      <button type="button" className="kn-word" onClick={() => onOpenConcept(b.id)}>
+                        {b.name}
+                      </button>
                     </span>
                   ))}
                 </div>
               )}
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
     </div>
   );
 }
 
 /** 概念详情正文。库内概念库 tab 与独立概念页 `/concepts/:id` 共用同一个组件，
-    差别只在带不带 libraryId（带＝该库视角，不带＝全平台视角）。 */
+    差别只在带不带 libraryId（带＝该库视角，不带＝全平台视角）。
+    和论文详情同一个骨架：出处一行 · 标题 · 要点（定义）· 小节。 */
 export function ConceptDetailPane({
   conceptId,
   libraryId,
   onOpenPaper,
   onOpenConcept,
   onWikiLink,
+  onBack,
 }: {
   conceptId: string;
   /** 当前所在的库；带上后关联论文只列这个库里的（词条本身全平台一份）。 */
@@ -183,6 +155,8 @@ export function ConceptDetailPane({
   onOpenPaper: (id: string) => void;
   onOpenConcept: (id: string) => void;
   onWikiLink: WikiLinkHandler;
+  /** 窄屏回到列表 */
+  onBack?: () => void;
 }) {
   const { data: concept, isLoading, isError } = useQuery({
     // 库作用域进 key：换库要重新拉（关联论文那段不一样）
@@ -191,7 +165,7 @@ export function ConceptDetailPane({
     retry: false,
   });
 
-  if (isLoading) return <div className="empty">{tr('加载中…', 'Loading…')}</div>;
+  if (isLoading) return <LoadingState rows={4} />;
   if (isError || !concept) {
     return (
       <EmptyState
@@ -204,77 +178,54 @@ export function ConceptDetailPane({
   }
 
   const meta = categoryMeta(concept.category);
+  // 数量以列出来的论文为准：词条上的计数可能含已移出这个库的论文
+  const n = libraryId ? concept.papers.length : concept.paper_count;
 
   return (
-    <div className="scroll fadeup" key={concept.id} style={{ overflowY: 'auto', flex: 1, padding: '26px 32px 60px' }}>
-      <div className="row gap8" style={{ marginBottom: 10 }}>
-        <span className="pill" style={{ background: meta.bg, color: meta.c }}>
-          <span className="dot" />
-          {tr(`${meta.zh}概念`, `${meta.en} concept`)}
-        </span>
-        <span className="mono muted" style={{ fontSize: 11 }}>
-          {tr(`${concept.paper_count} 篇论文提到`, concept.paper_count === 1 ? 'In 1 paper' : `In ${concept.paper_count} papers`)}
-        </span>
+    <div className="scroll fadeup pd-pane" key={concept.id} data-testid="concept-detail">
+      {onBack && <KnBack onBack={onBack} />}
+      <div className="pd-kicker">
+        <span>{tr(`${meta.zh}概念`, `${meta.en}`)}</span>
+        <span aria-hidden>·</span>
+        <span>{tr(`${n} 篇论文提到`, n === 1 ? 'In 1 paper' : `In ${n} papers`)}</span>
       </div>
-      <h1 style={{ fontSize: 22, fontWeight: 680, lineHeight: 1.25, margin: '2px 0 0', letterSpacing: '-0.01em' }}>
-        {concept.name}
-      </h1>
+      <h1 className="pd-title">{concept.name}</h1>
 
       {concept.definition && (
-        <div className="card card-pad" style={{ margin: '18px 0 0', background: 'var(--surface-2)' }}>
-          <div className="row gap8" style={{ marginBottom: 8 }}>
-            <Icon name="sparkle" size={14} style={{ color: 'var(--accent)' }} />
-            <span style={{ fontSize: 12, fontWeight: 700 }}>{tr('定义', 'Definition')}</span>
-          </div>
-          <p style={{ fontSize: 13.5, lineHeight: 1.65, margin: 0, color: 'var(--text)' }}>{concept.definition}</p>
+        <div className="pd-key" data-testid="concept-definition">
+          <div className="pd-key-label">{tr('定义', 'Definition')}</div>
+          <div className="pd-key-body">{concept.definition}</div>
         </div>
       )}
 
       {concept.wiki_content && (
-        <div style={{ marginTop: 20 }}>
+        <div className="pd-prose" style={{ marginTop: 18 }}>
           <Markdown source={concept.wiki_content} onWikiLink={onWikiLink} />
         </div>
       )}
 
-      <Section title={tr('出现于论文', 'Appears in')}>
+      <KnSection title={tr('提到它的论文', 'Papers that mention it')} count={concept.papers.length || undefined}>
         {concept.papers.length ? (
-          <div className="col gap8">
-            {concept.papers.map((p) => (
-              <div
-                key={p.id}
-                className="card hoverable"
-                onClick={() => onOpenPaper(p.id)}
-                style={{ padding: '10px 14px' }}
-              >
-                <div className="row gap8">
-                  <span style={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.4, flex: 1, minWidth: 0 }}>{p.title}</span>
-                  {p.year !== null && (
-                    <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-3)', flexShrink: 0 }}>
-                      {p.year}
-                    </span>
-                  )}
-                  <Icon name="arrow" size={13} style={{ color: 'var(--text-4)', flexShrink: 0 }} />
-                </div>
-              </div>
-            ))}
-          </div>
+          <KnLinks
+            testId="concept-papers"
+            items={concept.papers.map((p) => ({ id: p.id, title: p.title, meta: p.year }))}
+            onOpen={onOpenPaper}
+          />
         ) : (
-          <span className="muted" style={{ fontSize: 12.5 }}>
-            {tr('还没有论文提到它', 'No papers mention it yet')}
-          </span>
+          <span className="pd-fact-note">{tr('还没有论文提到它', 'No papers mention it yet')}</span>
         )}
-      </Section>
+      </KnSection>
 
       {concept.related.length > 0 && (
-        <Section title={tr('相关概念', 'Related concepts')}>
-          <div className="row gap8 wrap">
+        <KnSection title={tr('相关概念', 'Related concepts')}>
+          <div className="kn-words">
             {concept.related.map((r) => (
-              <span key={r.id} className="wikilink" style={{ height: 24 }} {...clickable(() => onOpenConcept(r.id))}>
+              <button key={r.id} type="button" className="kn-word" onClick={() => onOpenConcept(r.id)}>
                 {r.name}
-              </span>
+              </button>
             ))}
           </div>
-        </Section>
+        </KnSection>
       )}
     </div>
   );
@@ -339,73 +290,37 @@ export function ConceptsTab({
       void queryClient.invalidateQueries({ queryKey: ['concept'] });
       void queryClient.invalidateQueries({ queryKey: ['paper'] });
     },
-    onError: (e) =>
-      toast(`${tr('无法提取概念：', 'Couldn’t extract concepts: ')}${e instanceof Error ? e.message : String(e)}`, 'error'),
+    onError: (e) => toast(`${tr('没能补全概念：', 'Couldn’t refresh concepts: ')}${errorText(e)}`, 'error'),
   });
 
+  // 宽屏默认选中第一个；窄屏一次只看一边，先给列表
+  const compact = useIsCompact();
   const firstId = concepts[0]?.id ?? null;
   useEffect(() => {
-    if (!selectedId && firstId) onSelect(firstId);
-  }, [selectedId, firstId, onSelect]);
+    if (!compact && !selectedId && firstId) onSelect(firstId);
+  }, [compact, selectedId, firstId, onSelect]);
+
+  const categoryOptions = CATEGORY_FILTERS.map((f) => ({
+    v: f,
+    label: f === 'all' ? tr('全部', 'All') : tr(CONCEPT_CATEGORY[f].zh, CONCEPT_CATEGORY[f].en),
+  }));
+  const showingDetail = showPairs || !!selectedId;
 
   return (
-    <div className="split">
+    <div className={'split lib-split' + (showingDetail ? ' has-selection' : '')}>
       <div className="split-list">
-        <div style={{ padding: '12px 14px 10px', borderBottom: '0.5px solid var(--border)' }}>
-          <div className="row gap8">
-            <SearchInput value={qInput} onChange={setQInput} placeholder={tr('搜索概念…', 'Search concepts…')} />
-            <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-3)', flexShrink: 0 }}>
-              {concepts.length ? tr(`${concepts.length} 个`, `${concepts.length}`) : ''}
-            </span>
-            {canRelink && (
-              <button
-                className="icon-btn"
-                style={{ width: 26, height: 26, borderRadius: 7, flexShrink: 0 }}
-                title={tr('从已解读的论文提取概念', 'Extract concepts from summarized papers')}
-                disabled={relinkMutation.isPending}
-                onClick={() => relinkMutation.mutate()}
-              >
-                <Icon
-                  name="refresh"
-                  size={13}
-                  style={relinkMutation.isPending ? { animation: 'spin 1s linear infinite' } : undefined}
-                />
-              </button>
-            )}
+        <div className="kn-tools">
+          <div className="kn-search">
+            <SearchInput value={qInput} onChange={setQInput} placeholder={tr('搜索概念', 'Search concepts')} />
           </div>
-          <div className="row gap6 wrap" style={{ marginTop: 10 }}>
-            {CATEGORY_FILTERS.map((f) => {
-              const label = f === 'all' ? tr('全部', 'All') : tr(CONCEPT_CATEGORY[f].zh, CONCEPT_CATEGORY[f].en);
-              return (
-                <span key={f} className={`chip${category === f ? ' on' : ''}`} onClick={() => setCategory(f)}>
-                  {label}
-                </span>
-              );
-            })}
+          <div className="pl-quiet">
+            <KnQuietTabs label={tr('类别', 'Category')} options={categoryOptions} value={category} onChange={setCategory} />
           </div>
-          {libraryId && (
-            <div
-              className="card hoverable"
-              style={{ marginTop: 10, padding: '9px 12px', background: showPairs ? 'var(--accent-soft)' : 'var(--surface-2)' }}
-              {...clickable(() => setShowPairs(true))}
-            >
-              <div className="row gap8">
-                <Icon name="sparkle" size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 12, fontWeight: 650 }}>{tr('潜在概念组合', 'Unexplored concept pairs')}</div>
-                  <div className="muted" style={{ fontSize: 11, marginTop: 1 }}>
-                    {tr('可能相关、但从未被一起研究的概念', 'Possibly related, never studied together')}
-                  </div>
-                </div>
-                <Icon name="arrow" size={12} style={{ color: 'var(--text-4)', marginLeft: 'auto', flexShrink: 0 }} />
-              </div>
-            </div>
-          )}
         </div>
 
-        <div className="scroll" style={{ overflowY: 'auto', flex: 1 }}>
+        <div className="kn-list scroll" data-testid="concepts-list">
           {isLoading ? (
-            <div className="empty">{tr('加载中…', 'Loading…')}</div>
+            <LoadingState rows={5} />
           ) : isError ? (
             <EmptyState
               compact
@@ -417,26 +332,22 @@ export function ConceptsTab({
             <EmptyState
               compact
               icon="layers"
-              title={q ? tr('没有匹配的概念', 'No matching concepts') : tr('还没有概念', 'No concepts yet')}
+              title={q || category !== 'all' ? tr('没有匹配的概念', 'No matching concepts') : tr('还没有概念', 'No concepts yet')}
               desc={
-                q
-                  ? tr('试试其他关键词。', 'Try other keywords.')
-                  : tr(
-                      '生成论文解读时会提取概念。',
-                      'Concepts are extracted when paper summaries are generated.',
-                    )
+                q || category !== 'all'
+                  ? undefined
+                  : tr('概念从论文解读里整理出来。', 'Concepts are drawn from paper summaries.')
               }
               action={
-                q || !canRelink ? undefined : (
+                q || category !== 'all' || !canRelink ? undefined : (
                   <button
                     className="btn btn-soft sm"
                     disabled={relinkMutation.isPending}
                     onClick={() => relinkMutation.mutate()}
                   >
-                    <Icon name="refresh" size={13} />
                     {relinkMutation.isPending
-                      ? tr('提取中…', 'Extracting…')
-                      : tr('提取概念', 'Extract concepts')}
+                      ? tr('整理中…', 'Working…')
+                      : tr('从解读里整理概念', 'Find concepts in summaries')}
                   </button>
                 )
               }
@@ -446,14 +357,51 @@ export function ConceptsTab({
               <ConceptRow
                 key={c.id}
                 c={c}
-                active={c.id === selectedId}
-                // 概念对面板开着时点列表 = 想看这个概念：先关面板再选中
+                active={!showPairs && c.id === selectedId}
+                // 概念组合开着时点列表 = 想看这个概念：先关组合再选中
                 onClick={() => {
                   setShowPairs(false);
                   onSelect(c.id);
                 }}
               />
             ))
+          )}
+        </div>
+
+        <div className="pl-foot">
+          <span data-testid="concepts-count">
+            {concepts.length
+              ? tr(`共 ${concepts.length} 个`, concepts.length === 1 ? '1 concept' : `${concepts.length} concepts`)
+              : ''}
+          </span>
+          {libraryId && (
+            <button
+              type="button"
+              className={'btn btn-plain xs' + (showPairs ? ' is-on' : '')}
+              style={{ marginLeft: 'auto' }}
+              aria-pressed={showPairs}
+              data-testid="concept-pairs-open"
+              onClick={() => setShowPairs(true)}
+            >
+              {tr('可能相关的组合', 'Possible pairs')}
+            </button>
+          )}
+          {canRelink && (
+            <button
+              type="button"
+              className="btn btn-plain xs"
+              style={libraryId ? undefined : { marginLeft: 'auto' }}
+              title={tr('把已有解读里漏掉的概念补上', 'Pick up concepts missed in existing summaries')}
+              disabled={relinkMutation.isPending}
+              onClick={() => relinkMutation.mutate()}
+            >
+              <Icon
+                name="refresh"
+                size={12}
+                style={relinkMutation.isPending ? { animation: 'spin 1s linear infinite' } : undefined}
+              />
+              {tr('补全', 'Refresh')}
+            </button>
           )}
         </div>
       </div>
@@ -466,7 +414,7 @@ export function ConceptsTab({
               setShowPairs(false);
               onSelect(id);
             }}
-            onClose={() => setShowPairs(false)}
+            onBack={() => setShowPairs(false)}
           />
         ) : selectedId ? (
           <ConceptDetailPane
@@ -475,6 +423,7 @@ export function ConceptsTab({
             onOpenPaper={onOpenPaper}
             onOpenConcept={onSelect}
             onWikiLink={onWikiLink}
+            onBack={() => onSelect('')}
           />
         ) : (
           <div className="empty" style={{ margin: 'auto' }}>

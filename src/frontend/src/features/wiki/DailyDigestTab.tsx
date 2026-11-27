@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { EmptyState } from '../../components/ui/EmptyState';
-import { Icon } from '../../components/ui/Icon';
-import { Segmented } from '../../components/ui/Segmented';
+import { EmptyState, LoadingState } from '../../components/ui/EmptyState';
 import { SpeechPlayer } from '../../components/ui/SpeechPlayer';
 import { toast } from '../../components/ui/Toast';
 import { api, ApiError, type LibraryDigestCounts } from '../../lib/api';
+import { errorText } from '../../lib/errors';
 import { tr } from '../../lib/i18n';
 import { Markdown } from '../../lib/markdown';
 import { useIsCompact } from '../../lib/useBreakpoint';
+import { PaperDetailTabs } from '../shared/PaperDetail';
+import { PaperRow } from '../shared/PaperRow';
+import { KnBack, KnInlineLink } from './knowledgeParts';
 
 type DigestView = 'brief' | 'trends';
 
@@ -21,27 +23,19 @@ export interface DailyDigestTabProps {
   hasWatermark?: boolean;
 }
 
+/** 「11 月 27 日」/「Nov 27」；不是今年的带上年份。 */
 function displayDate(value: string): string {
-  const parsed = new Date(`${value}T00:00:00Z`);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString();
-}
-
-function CountCard({ label, value }: { label: string; value: number }) {
-  return (
-    <div
-      style={{
-        minWidth: 104,
-        flex: '1 1 104px',
-        padding: '10px 12px',
-        borderRadius: 9,
-        background: 'var(--surface-2)',
-        border: '0.5px solid var(--border-2)',
-      }}
-    >
-      <div style={{ fontSize: 11.5, color: 'var(--text-3)' }}>{label}</div>
-      <div style={{ marginTop: 3, fontSize: 20, fontWeight: 720, color: 'var(--text)' }}>{value}</div>
-    </div>
-  );
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!m) return value;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const thisYear = new Date().getFullYear() === y;
+  const en = new Date(Date.UTC(y, mo - 1, d)).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(thisYear ? {} : { year: 'numeric' }),
+    timeZone: 'UTC',
+  });
+  return tr(thisYear ? `${mo} 月 ${d} 日` : `${y} 年 ${mo} 月 ${d} 日`, en);
 }
 
 function normalizeCounts(counts: Partial<LibraryDigestCounts> | undefined): LibraryDigestCounts {
@@ -55,7 +49,7 @@ function normalizeCounts(counts: Partial<LibraryDigestCounts> | undefined): Libr
   };
 }
 
-/** 文献库每日简报：左侧历史，右侧本次简报 / 该时点滚动趋势。 */
+/** 文献库每日简报：左边按天一行，右边那天的简报 / 近期趋势（和论文同一套列表 + 详情）。 */
 export function DailyDigestTab({
   libraryId,
   onOpenPaper,
@@ -79,8 +73,8 @@ export function DailyDigestTab({
               `Generating the digest from today’s ${result.paper_count} new papers`,
             )
           : tr(
-              '正在同步新论文，完成后生成简报',
-              'Syncing new papers. The digest follows when it’s done.',
+              '正在找新论文，找完写简报',
+              'Looking for new papers. The digest follows.',
             ),
         'ok',
       );
@@ -100,10 +94,7 @@ export function DailyDigestTab({
         void queryClient.invalidateQueries({ queryKey: ['ingest-state', libraryId] });
         return;
       }
-      toast(
-        `${tr('无法生成简报：', 'Couldn’t generate the digest: ')}${error instanceof Error ? error.message : String(error)}`,
-        'error',
-      );
+      toast(`${tr('无法生成简报：', 'Couldn’t generate the digest: ')}${errorText(error)}`, 'error');
     },
   });
 
@@ -119,10 +110,10 @@ export function DailyDigestTab({
       setSelectedId(null);
       return;
     }
-    if (!selectedId || !rows.some((row) => row.id === selectedId)) {
-      setSelectedId(rows[0]?.id ?? null);
-    }
-  }, [listQuery.data, selectedId]);
+    // 宽屏默认打开最近一份；窄屏先给列表
+    if (selectedId && !rows.some((row) => row.id === selectedId)) setSelectedId(null);
+    else if (!selectedId && !compact) setSelectedId(rows[0]?.id ?? null);
+  }, [listQuery.data, selectedId, compact]);
 
   const detailQuery = useQuery({
     queryKey: ['library-digest', libraryId, selectedId],
@@ -138,9 +129,28 @@ export function DailyDigestTab({
     [detail?.paper_insights],
   );
 
-  if (listQuery.isLoading) {
-    return <div className="skel" style={{ flex: 1, margin: 16 }} />;
-  }
+  const generateButton = (cls: string) => (
+    <button
+      type="button"
+      className={cls}
+      disabled={ingestRunning || generateMutation.isPending || !hasWatermark}
+      title={
+        hasWatermark
+          ? tr('用今天的新论文生成，没有就先找新论文', 'Uses today’s new papers, looking for new ones first if there are none')
+          : tr('文献库第一次建好后才能生成', 'Available once the library has been built')
+      }
+      data-testid="digest-generate"
+      onClick={() => generateMutation.mutate()}
+    >
+      {generateMutation.isPending
+        ? tr('启动中…', 'Starting…')
+        : ingestRunning
+          ? tr('有任务在运行', 'A task is running')
+          : tr('生成今天的简报', 'Generate today’s digest')}
+    </button>
+  );
+
+  if (listQuery.isLoading) return <LoadingState rows={4} />;
   if (listQuery.isError) {
     return (
       <EmptyState
@@ -157,89 +167,62 @@ export function DailyDigestTab({
   }
   if (!listQuery.data?.length) {
     return (
-      <EmptyState
+      <div style={{ margin: 'auto', padding: 24 }}>
+        <EmptyState
         icon="file"
         title={tr('还没有每日简报', 'No daily digest yet')}
-        desc={tr(
-          '每次同步新论文后会生成简报。',
-          'A digest is created after each sync.',
-        )}
-        action={
-          <button
-            type="button"
-            className="btn btn-primary sm"
-            disabled={ingestRunning || generateMutation.isPending || !hasWatermark}
-            title={
-              hasWatermark
-                ? tr(
-                    '用今天的新论文生成，没有则先同步',
-                    'Uses today’s new papers, syncing first if there are none',
-                  )
-                : tr('完成初始建库后可用', 'Available after the first build')
-            }
-            onClick={() => generateMutation.mutate()}
-          >
-            <Icon name="refresh" size={13} />
-            {tr('生成今日简报', 'Generate today’s digest')}
-          </button>
+        desc={
+          hasWatermark
+            ? tr('简报讲当天新加入的论文：加了哪些、为什么。', 'A digest covers the papers added that day and why.')
+            : tr('文献库第一次建好后，每次找到新论文都会写一份。', 'Once the library is built, each batch of new papers gets one.')
         }
-      />
+        action={hasWatermark ? generateButton('btn btn-soft sm') : undefined}
+        />
+      </div>
     );
   }
 
-  return (
-    <div style={{ display: 'flex', flexDirection: compact ? 'column' : 'row', flex: 1, minHeight: 0 }}>
-      <aside
-        style={{
-          width: compact ? '100%' : 250,
-          maxHeight: compact ? 190 : undefined,
-          flexShrink: 0,
-          overflowY: 'auto',
-          borderRight: compact ? 'none' : '0.5px solid var(--border-2)',
-          borderBottom: compact ? '0.5px solid var(--border-2)' : 'none',
-          padding: 10,
-        }}
-      >
-        <div style={{ padding: '4px 7px 9px', fontSize: 11.5, fontWeight: 680, color: 'var(--text-3)' }}>
-          {tr('简报历史', 'Digest history')}
-        </div>
-        {listQuery.data.map((row) => {
-          const active = row.id === selectedId;
-          return (
-            <button
-              key={row.id}
-              type="button"
-              onClick={() => { setSelectedId(row.id); setView('brief'); }}
-              style={{
-                width: '100%',
-                border: 'none',
-                borderRadius: 8,
-                padding: '9px 10px',
-                marginBottom: 3,
-                textAlign: 'left',
-                cursor: 'pointer',
-                background: active ? 'var(--accent-soft)' : 'transparent',
-                color: active ? 'var(--accent)' : 'var(--text)',
-                fontFamily: 'var(--sans)',
-              }}
-            >
-              <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
-                <span style={{ fontSize: 12.5, fontWeight: 660 }}>{displayDate(row.report_date)}</span>
-                {row.source === 'obsidian' && (
-                  <span style={{ fontSize: 10.5, color: 'var(--text-3)' }}>Obsidian</span>
-                )}
-              </div>
-              <div style={{ marginTop: 4, fontSize: 11.5, color: 'var(--text-3)' }}>
-                {tr(`加入 ${row.counts.kept ?? 0} · 排除 ${row.counts.excluded ?? 0}`, `Added ${row.counts.kept ?? 0} · Excluded ${row.counts.excluded ?? 0}`)}
-              </div>
-            </button>
-          );
-        })}
-      </aside>
+  const countLine = (c: LibraryDigestCounts) =>
+    tr(
+      `新加入 ${c.kept} 篇，排除 ${c.excluded} 篇（共查看 ${c.source_fetched} 篇）${c.compiled ? `，${c.compiled} 篇已生成解读` : ''}`,
+      `${c.kept} added, ${c.excluded} left out (${c.source_fetched} looked at)${c.compiled ? `, ${c.compiled} summarized` : ''}`,
+    );
+  const body = detail ? (view === 'brief' ? detail.content : detail.trend_content ?? '') : '';
 
-      <section style={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto' }}>
-        {detailQuery.isLoading ? (
-          <div className="skel" style={{ height: 360, margin: 16 }} />
+  return (
+    <div className={'split lib-split' + (selectedId ? ' has-selection' : '')}>
+      <div className="split-list">
+        <div className="kn-list scroll" data-testid="digest-list">
+          {listQuery.data.map((row) => (
+            <PaperRow
+              key={row.id}
+              title={displayDate(row.report_date)}
+              meta={[
+                tr(`新加入 ${row.counts.kept ?? 0} 篇`, `${row.counts.kept ?? 0} added`),
+                tr(`排除 ${row.counts.excluded ?? 0} 篇`, `${row.counts.excluded ?? 0} left out`),
+                row.source === 'obsidian' ? tr('从 Obsidian 导入', 'From Obsidian') : null,
+              ]}
+              summary={row.summary}
+              active={row.id === selectedId}
+              onClick={() => {
+                setSelectedId(row.id);
+                setView('brief');
+              }}
+              testId="digest-row"
+            />
+          ))}
+        </div>
+        <div className="pl-foot">
+          <span>{tr(`共 ${listQuery.data.length} 份`, `${listQuery.data.length} ${listQuery.data.length === 1 ? 'digest' : 'digests'}`)}</span>
+          <span style={{ marginLeft: 'auto' }}>{generateButton('btn btn-plain xs')}</span>
+        </div>
+      </div>
+
+      <div className="split-detail">
+        {!selectedId ? (
+          <div className="empty" style={{ margin: 'auto' }}>{tr('从列表中选择一天', 'Select a day from the list')}</div>
+        ) : detailQuery.isLoading ? (
+          <LoadingState rows={5} />
         ) : detailQuery.isError || !detail ? (
           <EmptyState
             compact
@@ -252,119 +235,52 @@ export function DailyDigestTab({
             }
           />
         ) : (
-          <div style={{ padding: compact ? 16 : 22, maxWidth: 980, margin: '0 auto' }}>
-            <div className="row" style={{ justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-              <div>
-                <div className="row gap8" style={{ fontSize: 16, fontWeight: 720 }}>
-                  <Icon name={view === 'brief' ? 'file' : 'chart'} size={17} />
-                  {displayDate(detail.report_date)}
-                </div>
-                <div style={{ marginTop: 4, fontSize: 11.5, color: 'var(--text-3)' }}>
-                  {detail.source === 'obsidian'
-                    ? tr('从 Obsidian 导入', 'Imported from Obsidian')
-                    : tr('同步后自动生成', 'Created after a sync')}
-                </div>
-              </div>
-              <div className="row gap8" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                {(view === 'brief' ? detail.content : detail.trend_content) && (
-                  <SpeechPlayer
-                    compact={false}
-                    context="digest"
-                    text={view === 'brief' ? detail.content : detail.trend_content ?? ''}
-                  />
-                )}
-                <button
-                  type="button"
-                  className="btn btn-primary sm"
-                  disabled={ingestRunning || generateMutation.isPending || !hasWatermark}
-                  title={
-                    hasWatermark
-                      ? tr(
-                          '用今天的新论文生成，没有则先同步',
-                          'Uses today’s new papers, syncing first if there are none',
-                        )
-                      : tr('完成初始建库后可用', 'Available after the first build')
-                  }
-                  onClick={() => generateMutation.mutate()}
-                >
-                  <Icon
-                    name="refresh"
-                    size={13}
-                    style={generateMutation.isPending ? { animation: 'spin 1s linear infinite' } : undefined}
-                  />
-                  {generateMutation.isPending
-                    ? tr('启动中…', 'Starting…')
-                    : ingestRunning
-                      ? tr('任务进行中', 'Task running')
-                      : tr('生成今日简报', 'Generate today’s digest')}
-                </button>
-                <Segmented<DigestView>
-                  options={[
-                    { v: 'brief', label: tr('本次简报', 'Digest') },
-                    { v: 'trends', label: tr('近期趋势', 'Recent trends') },
-                  ]}
-                  value={view}
-                  onChange={setView}
-                />
-              </div>
+          <div className="scroll fadeup pd-pane" key={detail.id} data-testid="digest-detail">
+            <KnBack onBack={() => setSelectedId(null)} />
+            <div className="pd-kicker">
+              {detail.source === 'obsidian' ? tr('每日简报 · 从 Obsidian 导入', 'Daily digest · from Obsidian') : tr('每日简报', 'Daily digest')}
             </div>
-
-            {view === 'brief' ? (
-              <>
-                <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginTop: 18 }}>
-                  <CountCard label={tr('抓取', 'Fetched')} value={counts.source_fetched} />
-                  <CountCard label={tr('初筛后', 'After screening')} value={counts.prescreened} />
-                  <CountCard label={tr('新候选', 'New candidates')} value={counts.inserted} />
-                  <CountCard label={tr('加入', 'Added')} value={counts.kept} />
-                  <CountCard label={tr('排除', 'Excluded')} value={counts.excluded} />
-                  <CountCard label={tr('已解读', 'Summarized')} value={counts.compiled} />
+            <h1 className="pd-title">{displayDate(detail.report_date)}</h1>
+            <div className="pd-fact-note" style={{ fontSize: 'var(--fs-body)', color: 'var(--text-2)' }} data-testid="digest-counts">
+              {countLine(counts)}
+            </div>
+            {detail.source_diagnostics.status === 'warning' && (detail.source_diagnostics.messages ?? []).length > 0 && (
+              <p className="kn-note is-warn">{(detail.source_diagnostics.messages ?? []).join(' ')}</p>
+            )}
+            <PaperDetailTabs<DigestView>
+              tabs={[
+                { key: 'brief', label: tr('简报', 'Digest') },
+                { key: 'trends', label: tr('近期趋势', 'Recent trends') },
+              ]}
+              value={view}
+              onChange={setView}
+            />
+            {body ? (
+              <div className="pd-prose">
+                <div className="pd-byline">
+                  <span>{tr('AI 生成', 'AI-generated')}</span>
+                  <SpeechPlayer compact context="digest" text={body} />
                 </div>
-                {detail.source_diagnostics.status === 'warning' && (
-                  <div
-                    style={{
-                      marginTop: 14,
-                      padding: '10px 12px',
-                      borderRadius: 8,
-                      background: 'var(--warn-bg)',
-                      color: 'var(--warn-tx)',
-                      fontSize: 12.5,
-                    }}
-                  >
-                    {(detail.source_diagnostics.messages ?? []).join(' ')}
-                  </div>
-                )}
                 <Markdown
-                  source={detail.content}
+                  source={body}
                   onWikiLink={onWikiLink}
                   renderPaperRef={(paperId) => (
-                    <button
-                      type="button"
-                      className="btn btn-ghost sm"
-                      style={{ padding: '2px 7px', verticalAlign: 'middle' }}
-                      onClick={() => onOpenPaper(paperId)}
-                    >
-                      {paperTitles.get(paperId) ?? tr('打开论文', 'Open paper')}
-                    </button>
+                    <KnInlineLink onOpen={() => onOpenPaper(paperId)}>
+                      {paperTitles.get(paperId) ?? tr('这篇论文', 'this paper')}
+                    </KnInlineLink>
                   )}
-                  style={{ marginTop: 22 }}
                 />
-              </>
-            ) : detail.trend_content ? (
-              <Markdown source={detail.trend_content} onWikiLink={onWikiLink} style={{ marginTop: 20 }} />
+              </div>
             ) : (
-              <EmptyState
-                compact
-                icon="chart"
-                title={tr('这一天还没有趋势快照', 'No trend snapshot for this day')}
-                desc={tr(
-                  '之后每次同步都会生成趋势。',
-                  'Each future sync records trends.',
-                )}
-              />
+              <p className="kn-note">
+                {view === 'trends'
+                  ? tr('这一天没有记下趋势。之后每次找到新论文都会记。', 'No trends were recorded that day. Each new batch records them.')
+                  : tr('这份简报是空的。', 'This digest is empty.')}
+              </p>
             )}
           </div>
         )}
-      </section>
+      </div>
     </div>
   );
 }

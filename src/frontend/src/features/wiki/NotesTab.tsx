@@ -2,17 +2,17 @@ import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Icon } from '../../components/ui/Icon';
-import { EmptyState } from '../../components/ui/EmptyState';
+import { EmptyState, LoadingState } from '../../components/ui/EmptyState';
 import { Markdown } from '../../lib/markdown';
 import { fmtTime } from '../../lib/format';
 import { api, type NoteWithPaper } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { SearchInput, useDebounced } from './shared';
 import { readerFrom } from '../reading/shared';
+import './knowledge.css';
 
 /* ============================================================
-   笔记本 Tab：整个研究方向的阅读笔记（搜索 + 分页），
-   点论文标题跳该论文的阅读页。
+   我的笔记：这个文献库里写过的全部笔记，一列；每条前面是论文，点它去阅读页。
    ============================================================ */
 
 const PAGE_SIZE = 20;
@@ -20,35 +20,17 @@ const PAGE_SIZE = 20;
 function NoteItem({ note, onOpenPaper }: { note: NoteWithPaper; onOpenPaper: () => void }) {
   const edited = note.updated_at && note.updated_at !== note.created_at;
   return (
-    <div className="card" style={{ padding: '13px 16px' }}>
-      <div className="row gap8 wrap" style={{ marginBottom: 8 }}>
-        <span style={{ fontSize: 12.5, fontWeight: 650 }}>{note.author_name}</span>
-        <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-4)' }}>
+    <div className="kn-note-item" data-testid="note-item">
+      <div className="kn-note-head">
+        <button type="button" className="kn-word" title={tr('在阅读页打开', 'Open in the reader')} onClick={onOpenPaper}>
+          {note.paper_title}
+        </button>
+        <span className="kn-note-time">
           {fmtTime(note.created_at)}
-          {edited ? ` · ${tr('已编辑', 'Edited')}` : ''}
-        </span>
-        <span
-          className="row gap6"
-          onClick={onOpenPaper}
-          title={tr('阅读原文', 'Read paper')}
-          style={{
-            marginLeft: 'auto',
-            minWidth: 0,
-            maxWidth: '55%',
-            cursor: 'pointer',
-            color: 'var(--accent-text)',
-            fontSize: 11.5,
-            fontWeight: 600,
-          }}
-        >
-          <Icon name="book" size={12} style={{ flexShrink: 0 }} />
-          <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {note.paper_title}
-          </span>
-          <Icon name="chevron" size={11} style={{ flexShrink: 0 }} />
+          {edited ? tr(' · 改过', ' · edited') : ''}
         </span>
       </div>
-      <Markdown source={note.content} style={{ fontSize: 12.5 }} />
+      <Markdown source={note.content} />
     </div>
   );
 }
@@ -82,23 +64,21 @@ export function NotesTab({ pid, libraryId }: { pid?: string; libraryId?: string 
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-      {/* —— 工具栏 —— */}
-      <div
-        className="row gap12"
-        style={{ padding: '12px 16px', borderBottom: '0.5px solid var(--border)', flexShrink: 0 }}
-      >
-        <div style={{ maxWidth: 380, flex: 1 }}>
-          <SearchInput value={qInput} onChange={setQInput} placeholder={tr('搜索笔记内容…', 'Search notes…')} />
+      {/* —— 搜索 —— */}
+      <div className="kn-tools" style={{ paddingBottom: 12 }}>
+        <div className="kn-search" style={{ maxWidth: 712, margin: '0 auto' }}>
+          <SearchInput value={qInput} onChange={setQInput} placeholder={tr('搜索笔记', 'Search notes')} />
+          {data && data.total > 0 && (
+            <span className="pd-fact-note" style={{ flexShrink: 0 }}>
+              {tr(`共 ${data.total} 条`, data.total === 1 ? '1 note' : `${data.total} notes`)}
+            </span>
+          )}
         </div>
-        <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-3)', marginLeft: 'auto' }}>
-          {data ? tr(`共 ${data.total} 条`, `${data.total} notes`) : ''}
-        </span>
       </div>
-
-      {/* —— 列表 —— */}
-      <div className="scroll" style={{ flex: 1, overflowY: 'auto', padding: '16px 20px' }}>
+      {/* —— 列表：一列，笔记前面是论文 —— */}
+      <div className="scroll" style={{ flex: 1, overflowY: 'auto' }} data-testid="notes-list">
         {notesQuery.isLoading ? (
-          <div className="empty">{tr('加载中…', 'Loading…')}</div>
+          <LoadingState rows={4} />
         ) : notesQuery.isError ? (
           <EmptyState
             compact
@@ -113,15 +93,15 @@ export function NotesTab({ pid, libraryId }: { pid?: string; libraryId?: string 
             title={q ? tr('没有匹配的笔记', 'No matching notes') : tr('还没有笔记', 'No notes yet')}
             desc={
               q
-                ? tr('试试其他关键词。', 'Try other keywords.')
+                ? undefined
                 : tr(
-                    '在论文阅读页的笔记面板中添加。',
-                    'Add them from the notes panel when reading a paper.',
+                    '读论文时在「笔记」里写下的内容会汇总在这里。',
+                    'Notes you write while reading a paper collect here.',
                   )
             }
           />
         ) : (
-          <div className="col" style={{ gap: 12, maxWidth: 860, margin: '0 auto' }}>
+          <div className="kn-col">
             {notes.map((n) => (
               <NoteItem
                 key={n.id}
@@ -132,7 +112,6 @@ export function NotesTab({ pid, libraryId }: { pid?: string; libraryId?: string 
           </div>
         )}
       </div>
-
       {/* —— 分页 —— */}
       {data && data.total > PAGE_SIZE && (
         <div
@@ -148,7 +127,7 @@ export function NotesTab({ pid, libraryId }: { pid?: string; libraryId?: string 
             <Icon name="chevron" size={12} style={{ transform: 'rotate(180deg)' }} />
             {tr('上一页', 'Previous')}
           </button>
-          <span className="mono" style={{ fontSize: 11, color: 'var(--text-3)' }}>
+          <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--text-3)' }}>
             {tr(`第 ${page} / ${totalPages} 页`, `Page ${page} / ${totalPages}`)}
           </span>
           <button

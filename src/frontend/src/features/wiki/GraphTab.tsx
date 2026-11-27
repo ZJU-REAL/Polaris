@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Icon } from '../../components/ui/Icon';
-import { EmptyState } from '../../components/ui/EmptyState';
-import { Segmented } from '../../components/ui/Segmented';
-import { RelevanceBar } from '../../components/ui/RelevanceBar';
+import { EmptyState, LoadingState } from '../../components/ui/EmptyState';
 import { api, type GraphData, type GraphEdge, type GraphNode, type GraphNodeType } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { categoryMeta, SearchInput } from './shared';
+import { KnLinks, KnQuietTabs } from './knowledgeParts';
+import { trendDefaults, trendGap } from './graphTrends';
 
 /* ============================================================
    知识图谱 Tab：论文 / 作者 / 概念的可探查网络，四种视图（实验室尺度只给
@@ -413,13 +413,16 @@ function NetworkView({
 
   return (
     <>
-      <div className="row gap8 wrap" style={{ padding: '8px 14px', borderBottom: '0.5px solid var(--border)' }}>
+      <div className="kg-sub">
         {TYPE_META.map((t) => {
           const off = hiddenTypes.has(t.v);
           return (
-            <span
+            <button
               key={t.v}
-              className={`chip${off ? '' : ' on'}`}
+              type="button"
+              className={'pl-qtab' + (off ? '' : ' is-on')}
+              aria-pressed={!off}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
               onClick={() =>
                 setHiddenTypes((old) => {
                   const next = new Set(old);
@@ -430,38 +433,31 @@ function NetworkView({
               }
               title={
                 off
-                  ? tr(`显示${t.zh}节点`, `Show ${t.en.toLowerCase()} nodes`)
-                  : tr(`隐藏${t.zh}节点`, `Hide ${t.en.toLowerCase()} nodes`)
+                  ? tr(`显示${t.zh}`, `Show ${t.en.toLowerCase()}s`)
+                  : tr(`隐藏${t.zh}`, `Hide ${t.en.toLowerCase()}s`)
               }
             >
               <span
-                style={{
-                  display: 'inline-block',
-                  width: 8,
-                  height: 8,
-                  borderRadius: '50%',
-                  background: `var(${t.cssVar})`,
-                  marginRight: 5,
-                  opacity: off ? 0.3 : 1,
-                }}
+                aria-hidden
+                style={{ width: 8, height: 8, borderRadius: '50%', background: `var(${t.cssVar})`, opacity: off ? 0.3 : 1 }}
               />
               {tr(t.zh, t.en)} {counts[t.v]}
-            </span>
+            </button>
           );
         })}
-        <div style={{ width: 190 }}>
-          <SearchInput value={q} onChange={setQ} placeholder={tr('搜索节点名称…', 'Search nodes…')} />
+        <div style={{ width: 180 }}>
+          <SearchInput value={q} onChange={setQ} placeholder={tr('找节点', 'Find a node')} />
         </div>
         <button
-          className="btn btn-ghost sm"
+          className="btn btn-plain xs"
           onClick={() => (alphaRef.current = 1)}
           title={tr('重新排列节点', 'Rearrange nodes')}
         >
-          <Icon name="refresh" size={13} />
-          {tr('重新布局', 'Re-layout')}
+          <Icon name="refresh" size={12} />
+          {tr('重新排列', 'Rearrange')}
         </button>
-        <span className="mono muted" style={{ fontSize: 10.5, marginLeft: 'auto' }}>
-          {tr('拖动平移 · 滚轮缩放 · 点击节点查看关联', 'Drag to pan · Scroll to zoom · Click a node to see links')}
+        <span className="kg-hint">
+          {tr('拖动平移，滚轮缩放，点节点看关联', 'Drag to pan, scroll to zoom, click a node')}
         </span>
       </div>
 
@@ -544,110 +540,73 @@ function NetworkView({
   );
 }
 
-/* ---------------- 时间线视图（按年份分列，DOM 排布） ---------------- */
-
-function PaperMiniCard({
-  p,
-  concepts,
-  onOpenPaper,
-}: {
-  p: GraphNode;
-  concepts: GraphNode[];
-  onOpenPaper: (id: string) => void;
-}) {
-  return (
-    <div
-      className="card"
-      style={{ padding: '8px 10px', cursor: 'pointer', border: '0.5px solid var(--border)' }}
-      title={p.label}
-      onClick={() => onOpenPaper(p.id)}
-    >
-      <div
-        style={{
-          fontSize: 11.5,
-          fontWeight: 600,
-          lineHeight: 1.4,
-          display: '-webkit-box',
-          WebkitLineClamp: 2,
-          WebkitBoxOrient: 'vertical',
-          overflow: 'hidden',
-        }}
-      >
-        {p.label}
-      </div>
-      <div className="row gap6" style={{ marginTop: 5 }}>
-        {typeof p.relevance === 'number' && <RelevanceBar value={p.relevance} width={46} />}
-        <span className="mono" style={{ fontSize: 9.5, color: 'var(--text-4)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {concepts.slice(0, 2).map((c) => c.label).join(' · ')}
-        </span>
-      </div>
-    </div>
-  );
-}
+/* ---------------- 时间线视图（按时间分段的论文列表） ---------------- */
 
 type TimelineGranularity = 'month' | 'year';
 
+const UNKNOWN_PERIOD = '?';
+
 function TimelineView({ model, onOpenPaper }: { model: GraphModel; onOpenPaper: (id: string) => void }) {
-  const [granularity, setGranularity] = useState<TimelineGranularity>('month');
-  const columns = useMemo(() => {
+  const [granularity, setGranularity] = useState<TimelineGranularity>('year');
+  const groups = useMemo(() => {
     const byPeriod = new Map<string, GraphNode[]>();
     for (const p of model.papers) {
-      // 按月优先用精确发表日期；缺失时退回年份（列头显示为整年）
+      // 按月优先用精确发表日期；缺失时退回年份（显示为整年）
       const key =
         granularity === 'month'
-          ? (p.published?.slice(0, 7) ?? (p.year ? String(p.year) : '时间未知'))
-          : (p.year ? String(p.year) : (p.published?.slice(0, 4) ?? '时间未知'));
+          ? (p.published?.slice(0, 7) ?? (p.year ? String(p.year) : UNKNOWN_PERIOD))
+          : (p.year ? String(p.year) : (p.published?.slice(0, 4) ?? UNKNOWN_PERIOD));
       (byPeriod.get(key) ?? byPeriod.set(key, []).get(key)!).push(p);
     }
-    // 'YYYY' 与 'YYYY-MM' 混排时字典序即时间序
+    // 新的在上；'YYYY' 与 'YYYY-MM' 混排时字典序即时间序；时间不详垫底
     const keys = [...byPeriod.keys()].sort((a, b) => {
-      if (a === '时间未知') return 1;
-      if (b === '时间未知') return -1;
-      return a.localeCompare(b);
+      if (a === UNKNOWN_PERIOD) return 1;
+      if (b === UNKNOWN_PERIOD) return -1;
+      return b.localeCompare(a);
     });
     return keys.map((k) => ({
-      year: k,
+      period: k,
       papers: (byPeriod.get(k) ?? []).sort((a, b) => (b.relevance ?? 0) - (a.relevance ?? 0)),
     }));
   }, [model, granularity]);
 
-  if (columns.length === 0) {
+  if (groups.length === 0) {
     return <div className="empty" style={{ margin: 'auto' }}>{tr('没有符合筛选的论文', 'No papers match the filter')}</div>;
   }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-      <div className="row gap8" style={{ padding: '10px 16px 0', flexShrink: 0 }}>
-        <Segmented<TimelineGranularity>
+      <div className="kg-sub">
+        <KnQuietTabs<TimelineGranularity>
+          label={tr('按什么分段', 'Group by')}
           options={[
-            { v: 'month', label: tr('按月份', 'By month') },
-            { v: 'year', label: tr('按年份', 'By year') },
+            { v: 'year', label: tr('按年', 'By year') },
+            { v: 'month', label: tr('按月', 'By month') },
           ]}
           value={granularity}
           onChange={setGranularity}
         />
+        <span className="kg-hint">{tr('按发表时间，新的在上', 'By publication date, newest first')}</span>
       </div>
-    <div className="scroll" style={{ flex: 1, minHeight: 0, overflowX: 'auto', overflowY: 'hidden', padding: '14px 16px' }}>
-      <div className="row" style={{ gap: 14, alignItems: 'stretch', height: '100%' }}>
-        {columns.map((col) => (
-          <div key={col.year} style={{ width: 210, flexShrink: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-            <div
-              className="row gap8"
-              style={{ paddingBottom: 8, marginBottom: 10, borderBottom: '2px solid var(--accent-soft-2)', flexShrink: 0 }}
-            >
-              <span className="mono" style={{ fontSize: 14, fontWeight: 700, color: 'var(--accent-text)' }}>
-                {col.year === '时间未知' ? tr('时间未知', 'Unknown date') : col.year}
-              </span>
-              <span className="mono muted" style={{ fontSize: 10.5 }}>{tr(`${col.papers.length} 篇`, `${col.papers.length} papers`)}</span>
+      <div className="kg-groups scroll" data-testid="graph-timeline">
+        {groups.map((g) => (
+          <section key={g.period} className="kg-group">
+            <h3 className="kg-group-h">
+              {g.period === UNKNOWN_PERIOD ? tr('时间不详', 'Date unknown') : g.period}
+              <span className="kg-group-meta">{tr(`${g.papers.length} 篇`, g.papers.length === 1 ? '1 paper' : `${g.papers.length} papers`)}</span>
+            </h3>
+            <div className="kg-cols">
+              <KnLinks
+                items={g.papers.map((p) => ({
+                  id: p.id,
+                  title: p.label,
+                  meta: (model.conceptsOfPaper.get(p.id) ?? [])[0]?.label ?? null,
+                }))}
+                onOpen={onOpenPaper}
+              />
             </div>
-            <div className="col scroll" style={{ gap: 8, overflowY: 'auto', minHeight: 0, paddingBottom: 8 }}>
-              {col.papers.map((p) => (
-                <PaperMiniCard key={p.id} p={p} concepts={model.conceptsOfPaper.get(p.id) ?? []} onOpenPaper={onOpenPaper} />
-              ))}
-            </div>
-          </div>
+          </section>
         ))}
       </div>
-    </div>
     </div>
   );
 }
@@ -698,17 +657,6 @@ interface TrendBlock {
   y1: number;
 }
 
-/** 冲积图默认只看近半年：时间跨度一长，每列就被压成细线，趋势反而读不出来。 */
-const TREND_DEFAULT_MONTHS = 6;
-
-/** 今天往前推 n 个月的 YYYY-MM。 */
-function monthsAgo(n: number): string {
-  const d = new Date();
-  d.setDate(1); // 先归月初：31 日直接减月份会溢出到下个月（如 8-31 减 6 得 3-3）
-  d.setMonth(d.getMonth() - n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
-
 const TREND_NODE_W = 10; // 节点块宽
 const TREND_GAP = 3; // 同列块间留白（代替描边做分隔）
 const TREND_MIN_H = 3; // 计数 = 1 也要看得见
@@ -745,15 +693,14 @@ function TrendsView({ model, onFocusConcept }: { model: GraphModel; onFocusConce
     return [...set].sort();
   }, [model]);
 
-  // 默认落到近半年。只做一次：用户点过「全部」之后就该一直是全部，不能被数据刷新拽回来。
-  // 起始值必须吸附到数据里真实存在的月份——下拉的 option 只有这些，塞一个算出来的
-  // 月份会让它显示成空值。数据整体都早于半年前时不设默认：宁可显示全部，也不给空图。
+  // 打开时的粒度和时间窗（见 graphTrends.ts）。只做一次：用户改过之后就照用户的，
+  // 不能被数据刷新拽回来。起始值总是数据里真实存在的月份（下拉的 option 只有这些）。
   useEffect(() => {
     if (didInitRange.current || months.length === 0) return;
     didInitRange.current = true;
-    const cutoff = monthsAgo(TREND_DEFAULT_MONTHS);
-    const snapped = months.find((m) => m >= cutoff);
-    if (snapped && snapped !== months[0]) setFrom(snapped);
+    const d = trendDefaults(months);
+    setGranularity(d.granularity);
+    if (d.from) setFrom(d.from);
   }, [months]);
 
   const data = useMemo(() => {
@@ -903,8 +850,9 @@ function TrendsView({ model, onFocusConcept }: { model: GraphModel; onFocusConce
     return { xs, blocks, ribbons, labels, labelX, ticks };
   }, [data, size]);
 
-  const { bands, periods, unknown, rest } = data;
-  const enough = bands.length >= 1 && periods.length >= 2;
+  const { bands, periods, unknown, rest, filtered } = data;
+  const gap = trendGap(bands.length, periods.length, filtered);
+  const enough = gap === null;
 
   const handleMove = (band: TrendBand, ti?: number) => (e: React.MouseEvent) => {
     const svg = svgRef.current;
@@ -973,34 +921,34 @@ function TrendsView({ model, onFocusConcept }: { model: GraphModel; onFocusConce
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-      <div className="row gap8 wrap" style={{ padding: '10px 16px 6px', flexShrink: 0 }}>
-        <Segmented<TimelineGranularity>
+      <div className="kg-sub">
+        <KnQuietTabs<TimelineGranularity>
+          label={tr('按什么分段', 'Group by')}
           options={[
-            { v: 'month', label: tr('按月份', 'By month') },
-            { v: 'year', label: tr('按年份', 'By year') },
+            { v: 'year', label: tr('按年', 'By year') },
+            { v: 'month', label: tr('按月', 'By month') },
           ]}
           value={granularity}
           onChange={setGranularity}
         />
         {months.length > 1 && (
-          <span className="row gap6">
+          <span className="row gap6" style={{ minWidth: 0 }}>
             <select
-              className="input"
+              className="kg-select"
               aria-label={tr('起始月份', 'From month')}
-              style={{ height: 28, fontSize: 12, padding: '0 6px' }}
               value={from}
               onChange={(e) => setFrom(e.target.value)}
+              data-testid="trend-from"
             >
               <option value="">{tr('最早', 'Earliest')}</option>
               {months.map((m) => (
                 <option key={m} value={m} disabled={!!to && m > to}>{m}</option>
               ))}
             </select>
-            <span className="muted" style={{ fontSize: 11 }}>→</span>
+            <span className="kg-sep" aria-hidden>–</span>
             <select
-              className="input"
+              className="kg-select"
               aria-label={tr('结束月份', 'To month')}
-              style={{ height: 28, fontSize: 12, padding: '0 6px' }}
               value={to}
               onChange={(e) => setTo(e.target.value)}
             >
@@ -1010,72 +958,70 @@ function TrendsView({ model, onFocusConcept }: { model: GraphModel; onFocusConce
               ))}
             </select>
             {(from || to) && (
-              <button
-                className="btn btn-ghost sm"
-                onClick={() => { setFrom(''); setTo(''); }}
-                title={tr('回到全部时间', 'Back to all time')}
-              >
-                {tr('全部', 'All')}
+              <button type="button" className="btn btn-plain xs" onClick={() => { setFrom(''); setTo(''); }} data-testid="trend-all">
+                {tr('全部时间', 'All time')}
               </button>
             )}
           </span>
         )}
-        {(from || to) && (
-          <span className="row gap6">
-            <span className="pill sm" style={{ background: 'var(--accent-soft)', color: 'var(--accent-text)' }}>
-              {from || tr('最早', 'Earliest')} → {to || tr('最新', 'Latest')}
-            </span>
-            <button
-              className="btn btn-ghost sm"
-              onClick={() => { setFrom(''); setTo(''); }}
-              title={tr('回到全部时间', 'Back to all time')}
-            >
-              {tr('全部', 'All')}
-            </button>
-          </span>
-        )}
-        <span className="mono muted" style={{ fontSize: 10.5, marginLeft: 'auto' }}>
-          {tr('在图上横向拖动可选择时间段', 'Drag across the chart to pick a period')} ·{' '}
-          {tr('高度表示当期论文数', 'Height shows papers per period')}
-          {rest > 0
-            ? tr(` · 显示前 ${bands.length} 个概念，另有 ${rest} 个未显示`, ` · Top ${bands.length} concepts shown, ${rest} more hidden`)
-            : ''}
-          {unknown > 0
-            ? tr(` · ${unknown} 篇无发表时间，未计入`, ` · ${unknown} papers without a date left out`)
-            : ''}
+        <span className="kg-hint">
+          {tr('高度是当期论文数，可在图上横向拖选一段', 'Height is papers per period; drag across to zoom')}
+          {rest > 0 ? tr(`；只画了前 ${bands.length} 个概念`, `; top ${bands.length} concepts shown`) : ''}
+          {unknown > 0 ? tr(`；${unknown} 篇没有发表时间`, `; ${unknown} without a date`) : ''}
         </span>
       </div>
       {enough && (
-        <div className="row gap6 wrap" style={{ padding: '0 16px 8px', flexShrink: 0 }}>
+        <div className="kg-sub" style={{ paddingTop: 2 }} aria-label={tr('图例', 'Legend')}>
           {bands.map((b) => (
-            <span
+            <button
               key={b.id}
-              className="pill sm"
-              title={tr('只看这个主题', 'Focus on this topic')}
+              type="button"
+              className="pl-qtab"
+              title={tr(`只看「${b.label}」`, `Focus on “${b.label}”`)}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 5,
-                background: 'var(--surface-2)',
-                color: 'var(--text-2)',
                 opacity: hover && hover.band.id !== b.id ? 0.45 : 1,
-                cursor: 'pointer',
-                transition: 'opacity 0.15s',
+                transition: 'opacity var(--dur-fast) var(--ease-out)',
               }}
               onClick={() => onFocusConcept(b.id)}
             >
-              <span style={{ width: 8, height: 8, borderRadius: 2, background: b.color, flexShrink: 0 }} />
+              <span aria-hidden style={{ width: 8, height: 8, borderRadius: 2, background: b.color, flexShrink: 0 }} />
               {truncate(b.label, 16)}
-            </span>
+            </button>
           ))}
         </div>
       )}
       <div ref={wrapRef} style={{ flex: 1, minHeight: 0, position: 'relative' }}>
         {!enough ? (
-          <div className="empty" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            {tr(
-              '已解读的论文还不够，至少需要两个时间点才能显示趋势',
-              'Not enough summarized papers yet. Trends need at least two time points.',
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }} data-testid="trend-empty">
+            {gap === 'window' ? (
+              <EmptyState
+                compact
+                icon="chart"
+                title={tr('这段时间里的论文太少，看不出变化', 'Too few papers in this period to show a change')}
+                desc={tr(`有 ${filtered} 篇在这段时间之外。`, `${filtered} papers fall outside it.`)}
+                action={
+                  <button type="button" className="btn btn-soft sm" onClick={() => { setFrom(''); setTo(''); }}>
+                    {tr('看全部时间', 'Show all time')}
+                  </button>
+                }
+              />
+            ) : gap === 'no-concepts' ? (
+              <EmptyState
+                compact
+                icon="chart"
+                title={tr('还没有可以画的概念', 'No concepts to chart yet')}
+                desc={tr('论文生成解读后，会按概念画出它们的变化。', 'Once papers are summarized, their concepts are charted over time.')}
+              />
+            ) : (
+              <EmptyState
+                compact
+                icon="chart"
+                title={tr('论文都在同一个时间点，看不出变化', 'All papers share one period, so there’s no change to show')}
+                desc={granularity === 'year' ? tr('换成按月看试试。', 'Try grouping by month.') : undefined}
+              />
             )}
           </div>
         ) : (
@@ -1194,7 +1140,7 @@ function TrendsView({ model, onFocusConcept }: { model: GraphModel; onFocusConce
   );
 }
 
-/* ---------------- 主题视图（按概念聚类分组） ---------------- */
+/* ---------------- 主题视图（按概念分组的论文列表） ---------------- */
 
 const TOPIC_LIMIT = 12;
 
@@ -1216,7 +1162,7 @@ function TopicsView({
       .sort((a, b) => b.papers.length - a.papers.length)
       .slice(0, TOPIC_LIMIT);
     for (const t of list) t.papers = [...t.papers].sort((a, b) => (b.relevance ?? 0) - (a.relevance ?? 0));
-    // 没挂上任何概念的论文（还没编译/上链）归入「未归类」
+    // 没挂上任何概念的论文（还没生成解读）单独列在最后
     const covered = new Set(list.flatMap((t) => t.papers.map((p) => p.id)));
     const uncovered = model.papers.filter((p) => !covered.has(p.id) && (model.conceptsOfPaper.get(p.id) ?? []).length === 0);
     return { list, uncovered };
@@ -1229,58 +1175,41 @@ function TopicsView({
       </div>
     );
   }
+  const yearOf = (p: GraphNode) => p.year ?? p.published?.slice(0, 4) ?? null;
   return (
-    <div className="scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px' }}>
-      <div className="col" style={{ gap: 18 }}>
-        {topics.list.map(({ concept, papers }) => {
-          const meta = categoryMeta(concept.category ?? 'other');
-          return (
-            <div key={concept.id}>
-              <div className="row gap8" style={{ marginBottom: 8 }}>
-                <span
-                  className="wikilink"
-                  style={{ background: meta.bg, color: meta.c, height: 24, cursor: 'pointer' }}
-                  title={tr('打开概念', 'Open concept')}
-                  onClick={() => onOpenConcept(concept.id)}
-                >
-                  {concept.label}
-                  <span style={{ opacity: 0.6, marginLeft: 5, fontSize: '0.85em' }}>{tr(meta.zh, meta.en)}</span>
-                </span>
-                <span className="mono muted" style={{ fontSize: 10.5 }}>{tr(`${papers.length} 篇`, `${papers.length} papers`)}</span>
-                <button className="btn btn-ghost sm" style={{ height: 22, fontSize: 10.5 }} onClick={() => onFocusConcept(concept.id)}>
-                  <Icon name="search" size={11} />
-                  {tr('只看这个主题', 'Focus on this topic')}
-                </button>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 }}>
-                {papers.map((p) => (
-                  <PaperMiniCard key={p.id} p={p} concepts={model.conceptsOfPaper.get(p.id) ?? []} onOpenPaper={onOpenPaper} />
-                ))}
-              </div>
-            </div>
-          );
-        })}
-        {topics.uncovered.length > 0 && (
-          <div>
-            <div className="row gap8" style={{ marginBottom: 8 }}>
-              <span className="pill sm" style={{ background: 'var(--surface-3)', color: 'var(--text-3)' }}>
-                {tr('未归类', 'Uncategorized')}
+    <div className="kg-groups scroll" data-testid="graph-topics">
+      {topics.list.map(({ concept, papers }) => {
+        const meta = categoryMeta(concept.category ?? 'other');
+        return (
+          <section key={concept.id} className="kg-group">
+            <h3 className="kg-group-h">
+              <button type="button" className="kn-word" title={tr('打开概念', 'Open concept')} onClick={() => onOpenConcept(concept.id)}>
+                {concept.label}
+              </button>
+              <span className="kg-group-meta">
+                {tr(meta.zh, meta.en)} · {tr(`${papers.length} 篇`, papers.length === 1 ? '1 paper' : `${papers.length} papers`)}
               </span>
-              <span className="mono muted" style={{ fontSize: 10.5 }}>
-                {tr(
-                  `${topics.uncovered.length} 篇，尚未解读`,
-                  `${topics.uncovered.length} papers not summarized yet`,
-                )}
-              </span>
+              <button type="button" className="btn btn-plain xs" onClick={() => onFocusConcept(concept.id)}>
+                {tr('只看这个', 'Focus')}
+              </button>
+            </h3>
+            <div className="kg-cols">
+              <KnLinks items={papers.map((p) => ({ id: p.id, title: p.label, meta: yearOf(p) }))} onOpen={onOpenPaper} />
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 }}>
-              {topics.uncovered.map((p) => (
-                <PaperMiniCard key={p.id} p={p} concepts={[]} onOpenPaper={onOpenPaper} />
-              ))}
-            </div>
+          </section>
+        );
+      })}
+      {topics.uncovered.length > 0 && (
+        <section className="kg-group">
+          <h3 className="kg-group-h">
+            {tr('还没有解读', 'Not summarized yet')}
+            <span className="kg-group-meta">{tr(`${topics.uncovered.length} 篇，生成解读后会归到主题下`, `${topics.uncovered.length} papers; they join a topic once summarized`)}</span>
+          </h3>
+          <div className="kg-cols">
+            <KnLinks items={topics.uncovered.map((p) => ({ id: p.id, title: p.label, meta: yearOf(p) }))} onOpen={onOpenPaper} />
           </div>
-        )}
-      </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -1326,7 +1255,7 @@ export function GraphTab({ pid, libraryId, onOpenPaper, onOpenConcept }: GraphTa
       .slice(0, 60);
   }, [data]);
 
-  if (isLoading) return <div className="empty" style={{ margin: 'auto' }}>{tr('加载中…', 'Loading…')}</div>;
+  if (isLoading) return <LoadingState rows={4} />;
   if (isError || !data) {
     return (
       <div style={{ margin: 'auto' }}>
@@ -1345,10 +1274,10 @@ export function GraphTab({ pid, libraryId, onOpenPaper, onOpenConcept }: GraphTa
         <EmptyState
           compact
           icon="layers"
-          title={tr('图谱还是空的', 'The graph is empty')}
+          title={tr('关系图还是空的', 'The map is empty')}
           desc={tr(
-            '论文生成解读后会出现在这里。',
-            'Papers appear here once their summaries are generated.',
+            '论文生成解读后，会画出论文和概念之间的关系。',
+            'Once papers are summarized, the map shows how they and their concepts connect.',
           )}
         />
       </div>
@@ -1359,27 +1288,28 @@ export function GraphTab({ pid, libraryId, onOpenPaper, onOpenConcept }: GraphTa
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-      {/* —— 视图 + 子主题工具栏 —— */}
-      <div className="row gap8 wrap" style={{ padding: '10px 14px', borderBottom: '0.5px solid var(--border)' }}>
-        <Segmented<GraphView>
+      {/* —— 视图 + 主题 —— */}
+      <div className="kg-bar">
+        <KnQuietTabs<GraphView>
+          label={tr('视图', 'View')}
           options={[
-            { v: 'network' as const, label: tr('网络', 'Network') },
-            { v: 'timeline' as const, label: tr('时间线', 'Timeline') },
             { v: 'trends' as const, label: tr('趋势', 'Trends') },
             { v: 'topics' as const, label: tr('主题', 'Topics') },
+            { v: 'timeline' as const, label: tr('时间线', 'Timeline') },
+            { v: 'network' as const, label: tr('网络', 'Network') },
           ]}
           value={view}
           onChange={setView}
         />
-        <span className="mono" style={{ fontSize: 11, color: 'var(--text-3)', marginLeft: 6 }}>{tr('主题', 'Topic')}</span>
+        <span className="kg-sep" aria-hidden>·</span>
         <select
-          className="input"
-          style={{ height: 28, fontSize: 12, maxWidth: 220, padding: '0 8px' }}
+          className="kg-select"
           value={focusConceptId}
           onChange={(e) => setFocusConceptId(e.target.value)}
-          title={tr('只看与某个概念相关的论文', 'Show only papers linked to a concept')}
+          aria-label={tr('只看与某个概念相关的论文', 'Show only papers linked to a concept')}
+          data-testid="graph-focus"
         >
-          <option value="">{tr('全部主题', 'All topics')}</option>
+          <option value="">{tr('全部概念', 'All concepts')}</option>
           {conceptOptions.map((c) => (
             <option key={c.id} value={c.id}>
               {c.label}（{c.count ?? 0}）
@@ -1387,12 +1317,13 @@ export function GraphTab({ pid, libraryId, onOpenPaper, onOpenConcept }: GraphTa
           ))}
         </select>
         {focusConcept && (
-          <span className="pill sm hoverable" style={{ background: 'var(--accent-soft)', color: 'var(--accent-text)' }} onClick={() => setFocusConceptId('')}>
-            {focusConcept.label} ✕
-          </span>
+          <button type="button" className="btn btn-plain xs" onClick={() => setFocusConceptId('')}>
+            <Icon name="x" size={11} />
+            {tr('看全部', 'Show all')}
+          </button>
         )}
-        <span className="mono muted" style={{ fontSize: 10.5, marginLeft: 'auto' }}>
-          {data.truncated ? tr('仅显示最相关的一部分 · ', 'Showing the most relevant · ') : ''}
+        <span className="kg-count">
+          {data.truncated ? tr('只显示最相关的一部分 · ', 'Most relevant only · ') : ''}
           {tr(
             `${model?.papers.length ?? 0} 篇论文 · ${model?.concepts.length ?? 0} 个概念`,
             `${model?.papers.length ?? 0} papers · ${model?.concepts.length ?? 0} concepts`,

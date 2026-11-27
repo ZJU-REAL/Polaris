@@ -1,0 +1,103 @@
+/* ============================================================
+   文献库「知识」下的子视图（概念 / 方法 / 研究缺口 / 每日简报 / 笔记 / 关系图）。
+   和「论文」页签同一套样子：左边安静的列表（.pl-row），右边详情（.pd-*）；
+   窄屏一次只看一边（.split.lib-split，见 shared/papers.css）。
+   这里只放论文详情没有的几块。
+   ============================================================ */
+
+/* 列表上方：搜索 + 一行安静的筛选 */
+.kn-tools { padding: 12px 14px 8px; border-bottom: 0.5px solid var(--border); flex-shrink: 0; }
+.kn-tools .pl-quiet { margin-top: 8px; }
+/* 知识里的筛选项不多，折行比横向滚出视野好 */
+.kn-tools .pl-quiet-tabs { flex-wrap: wrap; row-gap: 2px; overflow: visible; }
+.kn-search { display: flex; gap: var(--sp-2); align-items: center; min-width: 0; }
+.kn-search .input { flex: 1; min-width: 0; height: 32px; }
+.kn-tools-note { margin-top: 6px; font-size: var(--fs-sm); color: var(--text-3); line-height: 16px; }
+.kn-list { overflow-y: auto; flex: 1; min-height: 0; }
+
+/* 详情里的一节：小标题 + 内容 */
+.kn-sec { margin-top: 24px; max-width: 760px; }
+.kn-sec-h { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; font-size: var(--fs-sm); font-weight: 500; color: var(--text-3); }
+.kn-sec-h .kn-sec-count { font-weight: 400; }
+
+/* 详情里的论文链接列表：标题 + 年份，一行一篇 */
+.kn-links { list-style: none; margin: 0; padding: 0; border-top: 0.5px solid var(--border); }
+.kn-links li { border-bottom: 0.5px solid var(--border); }
+.kn-link {
+  width: 100%; display: flex; align-items: baseline; gap: var(--sp-3); padding: 8px 2px;
+  border: 0; background: transparent; cursor: pointer; text-align: left;
+  font-family: var(--sans); font-size: var(--fs-body); line-height: 18px; color: var(--text);
+}
+.kn-link:hover { background: var(--surface-2); }
+.kn-link:hover .kn-link-title { color: var(--accent-text); }
+.kn-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.kn-link-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kn-link-meta { flex-shrink: 0; font-size: var(--fs-sm); color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+/* 行内的文字链接（相关概念、出自哪篇） */
+.kn-words { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--fs-body); line-height: 22px; }
+.kn-word { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; color: var(--accent-text); }
+.kn-word:hover { text-decoration: underline; }
+.kn-word:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.kn-word-note { color: var(--text-3); margin-left: 4px; font-size: var(--fs-sm); }
+
+/* 详情：陈述句标题（研究缺口），比论文标题小一号 */
+.kn-statement { margin: 6px 0 0; font-size: var(--fs-h2); font-weight: 600; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+/* 原文摘录 */
+.kn-quote {
+  margin: 10px 0 0; padding: 2px 0 2px 12px; border-left: 2px solid var(--border-2);
+  font-size: var(--fs-body); line-height: 1.7; color: var(--text-2); overflow-wrap: anywhere;
+}
+.kn-source { margin-top: 8px; font-size: var(--fs-sm); color: var(--text-3); line-height: 18px; }
+.kn-inline { display: inline; }
+.kn-source .kn-word { font-size: var(--fs-sm); }
+.kn-pair-side + .kn-pair-side { margin-top: 22px; padding-top: 18px; border-top: 0.5px solid var(--border); }
+.kn-pair-label { font-size: var(--fs-caption); font-weight: 500; color: var(--text-3); letter-spacing: 0.04em; text-transform: uppercase; }
+
+/* 方法卡的事实行里放长句子：顶端对齐、可以换行 */
+.kn-facts .pd-fact { align-items: flex-start; padding: 9px 0; }
+.kn-facts .pd-fact-label { line-height: 20px; }
+.kn-facts .pd-fact-body { line-height: 20px; }
+
+/* 页面内的提示行（安静，不是告警框） */
+.kn-note { margin-top: 12px; font-size: var(--fs-sm); color: var(--text-3); line-height: 18px; max-width: 760px; }
+.kn-note.is-warn { color: var(--warn-tx); }
+
+
+/* 单栏列表（笔记）：一列，限宽居中 */
+.kn-col { max-width: 760px; margin: 0 auto; padding: 4px 24px 40px; }
+.kn-note-item { padding: 16px 0; border-bottom: 0.5px solid var(--border); }
+.kn-note-item .md { font-size: var(--fs-body); line-height: 1.7; }
+.kn-note-head { display: flex; align-items: baseline; gap: var(--sp-3); min-width: 0; margin-bottom: 6px; }
+.kn-note-head .kn-word { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-weight: 500; }
+.kn-note-time { flex-shrink: 0; font-size: var(--fs-sm); color: var(--text-3); }
+@container mainarea (max-width: 900px) {
+  .kn-col { padding: 4px 16px 32px; }
+}
+
+/* 关系图：工具条（视图 + 主题 + 数量），安静的文字，不是分段按钮 */
+.kg-bar { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; padding: 8px 14px; border-bottom: 0.5px solid var(--border); flex-shrink: 0; min-width: 0; }
+.kg-bar .pl-quiet-tabs { flex-shrink: 0; }
+.kg-select {
+  height: 24px; border: 0; background: transparent; cursor: pointer; max-width: 220px; min-width: 0;
+  font-family: var(--sans); font-size: var(--fs-sm); color: var(--text-2); padding: 0 2px;
+}
+.kg-select:hover { color: var(--text); }
+.kg-count { margin-left: auto; font-size: var(--fs-sm); color: var(--text-3); white-space: nowrap; }
+.kg-sub { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; padding: 8px 14px 4px; flex-shrink: 0; min-width: 0; font-size: var(--fs-sm); color: var(--text-3); }
+.kg-sub .kg-hint { margin-left: auto; }
+.kg-sep { color: var(--text-3); }
+
+/* 时间线 / 主题：按段分组的论文列表 */
+.kg-groups { overflow-y: auto; flex: 1; min-height: 0; padding: 4px 24px 40px; }
+.kg-group { margin-top: 18px; }
+.kg-group-h { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 0 0 6px; font-size: var(--fs-body); font-weight: 600; color: var(--text); }
+.kg-group-h .kg-group-meta { font-size: var(--fs-sm); font-weight: 400; color: var(--text-3); }
+.kg-group-h .kn-word { font-weight: 600; font-size: var(--fs-body); }
+.kg-group-h .btn { margin-left: auto; }
+.kg-cols { columns: 2 320px; column-gap: 28px; }
+.kg-cols .kn-links { border-top: 0; }
+.kg-cols .kn-links li { break-inside: avoid; }
+@container mainarea (max-width: 900px) {
+  .kg-groups { padding: 4px 16px 32px; }
+}
