@@ -2,6 +2,7 @@ import type { ComparisonTable } from './comparison';
 import { apiBase, serverOrigin } from './endpoint';
 import { readToken, writeToken } from './token-store';
 import { handleUnauthorized, isSessionExpiry } from './local-session';
+import { getLang } from './i18n';
 /* ============================================================
    Polaris API client — thin fetch wrapper.
    baseURL /api (proxied to FastAPI at :8000 in dev), JSON,
@@ -64,9 +65,25 @@ async function errorFromResponse(
   return new ApiError(res.status, detail, body);
 }
 
+/**
+ * 每个请求都带上界面语言（#871）：引擎写给人看的句子（暂停与重试说明、步骤结论、失败原因、
+ * 检索提示）按它渲染。显式写 zh / en——不写的话浏览器会按系统语言填，英文系统上用中文界面
+ * 的人就会看到英文的引擎文案。
+ */
+export function withLang(headers: Headers): Headers {
+  if (!headers.has('Accept-Language')) headers.set('Accept-Language', getLang());
+  return headers;
+}
+
+/** 流式和 WebSocket 地址用：在路径上带 ?lang=（EventSource / WebSocket 不能自己设请求头）。 */
+export function withLangParam(path: string): string {
+  if (/[?&]lang=/.test(path)) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}lang=${getLang()}`;
+}
+
 /** 导出给按业务域拆出去的客户端文件用（如 lib/researchApi.ts）；组件仍然不直接调。 */
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
+  const headers = withLang(new Headers(init.headers));
   const token = getToken();
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
@@ -89,7 +106,7 @@ export function requestJson<T>(path: string, method: string, body: unknown): Pro
 
 /** 二进制下载（PDF / zip / .bib 等），带 Bearer，错误时解析 detail。 */
 async function requestBlob(path: string, init: RequestInit = {}): Promise<Blob> {
-  const headers = new Headers(init.headers);
+  const headers = withLang(new Headers(init.headers));
   const token = getToken();
   if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
   const res = await fetch(`${apiBase()}${path}`, { ...init, headers });
@@ -105,7 +122,7 @@ export function apiResourceUrl(url: string): string {
 
 /** Fetch text from a signed resource URL returned by the API. */
 async function requestResourceText(url: string): Promise<string> {
-  const headers = new Headers();
+  const headers = withLang(new Headers());
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
   const res = await fetch(apiResourceUrl(url), { headers });
@@ -117,7 +134,7 @@ async function requestResourceText(url: string): Promise<string> {
 
 /** Streaming response that deliberately leaves the body unread for Web Audio. */
 async function requestStream(path: string, init: RequestInit = {}): Promise<Response> {
-  const headers = new Headers(init.headers);
+  const headers = withLang(new Headers(init.headers));
   const token = getToken();
   if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
   const res = await fetch(`${apiBase()}${path}`, { ...init, headers });
@@ -4934,7 +4951,7 @@ export const api = {
   // —— arXiv 清洁包导出 ——
   /** 导出 arXiv 投稿清洁包 tar.gz；X-Export-Notes（| 分隔）里可能带提示。 */
   async exportManuscriptArxiv(id: string): Promise<{ blob: Blob; notes: string[] }> {
-    const headers = new Headers();
+    const headers = withLang(new Headers());
     const token = getToken();
     if (token) headers.set('Authorization', `Bearer ${token}`);
     const res = await fetch(`${apiBase()}/manuscripts/${id}/export/arxiv`, { headers });

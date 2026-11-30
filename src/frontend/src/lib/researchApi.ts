@@ -109,6 +109,12 @@ export interface SurveyProgress {
   kept: number;
   summarised: number;
   to_summarise: number;
+  /** 取全文这一段做完的篇数（拿到 PDF 的和改用摘要的）；和 summarised 同时在涨。旧引擎不带 */
+  full_text?: number;
+  /** 写好解读、整篇已建好检索索引的篇数；旧引擎不带 */
+  indexed?: number;
+  /** 解读没写成的篇数；旧引擎不带 */
+  summarise_failed?: number;
 }
 
 export interface SurveyPaper {

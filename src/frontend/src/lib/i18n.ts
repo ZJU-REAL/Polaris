@@ -47,6 +47,11 @@ function subscribe(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
+/** 语言切换时回调（非 React 代码用：如切换后让查询缓存全部重新拉，见 App.tsx）。返回取消函数。 */
+export function onLangChange(fn: () => void): () => void {
+  return subscribe(fn);
+}
+
 /** 响应式读当前语言（App 根部用它触发整树重挂载）。 */
 export function useLang(): Lang {
   // 第三个参数给服务端渲染（测试里的 renderToStaticMarkup）用，取值同一处

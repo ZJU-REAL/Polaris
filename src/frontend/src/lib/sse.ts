@@ -5,7 +5,8 @@
    连接断开后指数退避自动重连（成功收到响应后重置退避）。
    ============================================================ */
 
-import { getToken, type TemplateDownloadProgress } from './api';
+import { getToken, withLangParam, type TemplateDownloadProgress } from './api';
+import { getLang } from './i18n';
 import { apiBase } from './endpoint';
 
 export interface SseHandlers {
@@ -77,10 +78,11 @@ export function subscribeSse(path: string, handlers: SseHandlers): () => void {
     while (!stopped) {
       ctrl = new AbortController();
       try {
-        const headers: Record<string, string> = { Accept: 'text/event-stream' };
+        // 界面语言：头里给一份，地址上也带一份（重连时按当时的语言）
+        const headers: Record<string, string> = { Accept: 'text/event-stream', 'Accept-Language': getLang() };
         const token = getToken();
         if (token) headers.Authorization = `Bearer ${token}`;
-        const res = await fetch(`${apiBase()}${path}`, { headers, signal: ctrl.signal });
+        const res = await fetch(`${apiBase()}${withLangParam(path)}`, { headers, signal: ctrl.signal });
         if (!res.ok) throw new Error(`SSE HTTP ${res.status}`);
         attempt = 0;
         handlers.onOpen?.();
@@ -133,6 +135,7 @@ export function postSse(path: string, body: unknown, handlers: PostSseHandlers):
       const headers: Record<string, string> = {
         Accept: 'text/event-stream',
         'Content-Type': 'application/json',
+        'Accept-Language': getLang(),
       };
       const token = getToken();
       if (token) headers.Authorization = `Bearer ${token}`;

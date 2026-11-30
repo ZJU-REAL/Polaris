@@ -237,7 +237,8 @@ function pruneReasonText(
   real: PruneRecord | null | undefined,
 ): string {
   if (real) {
-    if (real.cascadeFrom) return tr('父分支被放弃后随之放弃', 'Dropped along with its parent branch');
+    // 级联：产物里标了来源，或者只有引擎那句中文（旧任务）
+    if (real.cascadeFrom || real.reason === '随父分支级联剪枝') return tr('父分支被放弃后随之放弃', 'Dropped along with its parent branch');
     if (real.reason) {
       // 引擎按规则自动放弃时留的是一行记录（「score=0.0833 低于阈值 0.1，自动剪枝」）：换成一句话
       const auto = /score\s*=\s*([\d.]+)\D+?([\d.]+)/i.exec(real.reason);

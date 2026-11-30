@@ -6,7 +6,7 @@
    （docs/task-system.md §7（原 api-m4.md §4））。
    ============================================================ */
 
-import type { GateRead, ReviewMessageRead } from './api';
+import { withLangParam, type GateRead, type ReviewMessageRead } from './api';
 import { wsUrl } from './endpoint';
 
 export type NotificationMessage =
@@ -56,7 +56,7 @@ export function connectNotifications(
       scheduleReconnect();
       return;
     }
-    const url = wsUrl(`/ws/notifications?token=${encodeURIComponent(token)}`);
+    const url = wsUrl(withLangParam(`/ws/notifications?token=${encodeURIComponent(token)}`));
     try {
       ws = new WebSocket(url);
     } catch {

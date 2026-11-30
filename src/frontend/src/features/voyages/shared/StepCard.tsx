@@ -199,6 +199,24 @@ export function wikiStepFriendly(action: string, obs: Record<string, unknown>): 
         papers: briefsOf(obs.fetched_papers),
         papersTotal: num(obs.processed),
       };
+    case 'wiki.fetch_compile': {
+      // 一步做完取全文、写解读、建索引：说取到几篇全文（几篇改用摘要）、写好几篇解读、几篇没写成
+      const summariseFailed = num(obs.summarise_failed);
+      const degraded = num(obs.degraded);
+      return {
+        text:
+          tr(
+            `读了 ${num(obs.fetched)} 篇论文的全文，写好 ${num(obs.succeeded)} 篇解读`,
+            `Read ${enCount(num(obs.fetched), 'paper')} and wrote ${enCount(num(obs.succeeded), 'summary', 'summaries')}`,
+          ) +
+          (degraded ? tr(`，其中 ${degraded} 篇没有全文，改用摘要`, `; ${degraded} had no full text, so the abstract was used`) : '') +
+          (summariseFailed
+            ? tr(`，${summariseFailed} 篇解读没写成，可以在文献库里逐篇重新生成`, `; ${summariseFailed} summaries failed. Regenerate them one by one in the library.`)
+            : ''),
+        papers: briefsOf(Array.isArray(obs.compiled_papers) && obs.compiled_papers.length ? obs.compiled_papers : obs.fetched_papers),
+        papersTotal: num(obs.succeeded) || num(obs.fetched),
+      };
+    }
     case 'wiki.compile':
       return {
         text:

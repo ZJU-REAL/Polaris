@@ -78,7 +78,8 @@ function surveyResultText(steps: VoyageStepRead[]): string | null {
   const snowball = obsOf('wiki.snowball');
   const score = obsOf('wiki.score_relevance');
   const expand = obsOf('wiki.expand_citations');
-  const compile = obsOf('wiki.compile');
+  // 新计划里写解读在合并的 wiki.fetch_compile 步里
+  const compile = obsOf('wiki.compile') ?? obsOf('wiki.fetch_compile');
   if (!search && !compile) return null;
   const parts: string[] = [];
   if (search || snowball || expand) {

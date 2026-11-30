@@ -6,6 +6,7 @@ import { router } from './app/routes';
 import { EngineUnavailablePage } from './features/desktop/EngineUnavailablePage';
 import { isDesktop, localEngineProblem, localOrigin } from './lib/endpoint';
 import { loadCapabilities } from './lib/host';
+import { onLangChange } from './lib/i18n';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -15,6 +16,9 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+// 引擎写的句子按请求语言渲染（#871）：换了界面语言，缓存里那些是旧语言的，全部重新拉
+onLangChange(() => void queryClient.invalidateQueries());
 
 /* 语言切换**不在这里**重挂载整棵树。
 

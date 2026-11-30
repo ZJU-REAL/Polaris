@@ -286,6 +286,7 @@ const ACTION_STAGE: Record<string, SurveyStage> = {
   'wiki.expand_citations': 'expand',
   'wiki.fetch_extract': 'fulltext',
   'wiki.compile': 'summarise',
+  // 取全文和写解读合成一步、每篇各自往下走：见 surveyStage 里按数字分
   'wiki.link_concepts': 'index',
   'wiki.daily_digest': 'index',
   'wiki.trend_synthesize': 'index',
@@ -293,6 +294,11 @@ const ACTION_STAGE: Record<string, SurveyStage> = {
 };
 
 export function surveyStage(p: SurveyProgress, stepAction?: string | null, taskState?: string | null): SurveyStage {
+  // 新的合并步骤：还没有一篇写好解读、全文也没取完时算「读全文」，之后算「写解读」
+  if (stepAction === 'wiki.fetch_compile') {
+    const full = p.full_text ?? 0;
+    return p.summarised === 0 && (p.to_summarise === 0 || full < p.to_summarise) ? 'fulltext' : 'summarise';
+  }
   const known = stepAction ? ACTION_STAGE[stepAction] : undefined;
   if (known) return known;
   // 任务刚建好、还在排步骤：一定是从检索开始（重新检索时库里已有上一次的数字，不能按数字猜）
@@ -336,8 +342,20 @@ export function surveyStageCaption(stage: SurveyStage, p: SurveyProgress, source
         'Following what the most relevant papers cite and what cites them, and keeping the relevant ones',
       );
     case 'fulltext':
-      return tr('正在获取留下论文的全文，拿不到的改用摘要', 'Getting the full text of the kept papers. Abstracts are used where it isn’t available.');
+      return typeof p.full_text === 'number' && p.to_summarise > 0
+        ? tr(
+            `正在获取全文（${p.full_text}/${p.to_summarise}），取到一篇就写一篇的解读；拿不到全文的改用摘要`,
+            `Getting full text (${p.full_text} of ${p.to_summarise}); each paper is summarised as soon as it arrives. Abstracts are used where there is no full text.`,
+          )
+        : tr('正在获取留下论文的全文，拿不到的改用摘要', 'Getting the full text of the kept papers. Abstracts are used where it isn’t available.');
     case 'summarise':
+      if (typeof p.full_text === 'number' && p.to_summarise > 0 && p.full_text < p.to_summarise) {
+        // 两个数已经在上面的进度行里：这里只说怎么在做
+        return tr(
+          '每篇取到全文就写它的解读，拿不到全文的改用摘要',
+          'Each paper is summarised as soon as its full text arrives; abstracts stand in where there is none',
+        );
+      }
       return p.to_summarise > 0
         ? tr(`正在为最相关的 ${p.to_summarise} 篇写解读`, `Summarising the ${p.to_summarise} most relevant papers`)
         : tr('正在写解读', 'Writing summaries');
@@ -349,6 +367,7 @@ export function surveyStageCaption(stage: SurveyStage, p: SurveyProgress, source
 /** 当前小步的完成比例（0..1）；没有总数的小步返回 null（画不定进度）。 */
 export function surveyFraction(p: SurveyProgress, stage: SurveyStage = surveyStage(p)): number | null {
   if (stage === 'screen') return p.found > 0 ? Math.min(1, p.screened / p.found) : null;
+  if (stage === 'fulltext' && typeof p.full_text === 'number') return p.to_summarise > 0 ? Math.min(1, p.full_text / p.to_summarise) : null;
   if (stage === 'summarise') return p.to_summarise > 0 ? Math.min(1, p.summarised / p.to_summarise) : null;
   return null;
 }
@@ -375,6 +394,10 @@ export function surveyProgressText(p: SurveyProgress): string {
     );
   } else if (fetched > 0 && p.found > 0) parts.push(tr(`去重后 ${p.found} 篇待筛选`, `${p.found} to screen after merging duplicates`));
   if (p.screened > 0) parts.push(tr(`留下 ${p.kept} 篇`, `${p.kept} kept`));
+  // 新引擎：全文和解读同时在涨，没取完全文时把全文的数也写上
+  if (typeof p.full_text === 'number' && p.full_text > 0 && p.to_summarise > 0 && p.full_text < p.to_summarise) {
+    parts.push(tr(`已取全文 ${p.full_text}/${p.to_summarise}`, `${p.full_text} of ${p.to_summarise} full texts`));
+  }
   if (p.to_summarise > 0 && p.summarised > 0) {
     // 重新检索后库里已有的解读可能比这次打算写的多：分母不小于分子，不出现「10/8」
     const total = Math.max(p.to_summarise, p.summarised);

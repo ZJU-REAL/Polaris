@@ -76,6 +76,8 @@ const STEP_LABELS: Record<string, { zh: string; en: string }> = {
   'wiki.snowball': { zh: '扩展参考文献', en: 'Follow references' },
   'wiki.expand_citations': { zh: '沿引用扩展', en: 'Following citations' },
   'wiki.score_relevance': { zh: '筛选相关论文', en: 'Screen for relevance' },
+  // 新计划里取全文和写解读是一步，每篇论文各自走完（老任务仍是下面两步）
+  'wiki.fetch_compile': { zh: '获取全文并写解读', en: 'Read and summarise papers' },
   'wiki.fetch_extract': { zh: '获取全文', en: 'Get full text' },
   'wiki.compile': { zh: '写解读', en: 'Write summaries' },
   'wiki.link_concepts': { zh: '整理概念', en: 'Link concepts' },

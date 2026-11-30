@@ -207,6 +207,21 @@ describe('survey progress', () => {
     expect(surveyStage(p(182, 60, 14, 0, 14), null)).toBe('screen');
   });
 
+  it('places the merged fetch-and-summarise step by its counts', () => {
+    const q = (summarised: number, full: number) => ({ ...p(85, 85, 25, summarised, 20), full_text: full });
+    // 全文还在取、一篇解读都没写好：读全文；写好第一篇以后：写解读
+    expect(surveyStage(q(0, 4), 'wiki.fetch_compile')).toBe('fulltext');
+    expect(surveyStage(q(5, 9), 'wiki.fetch_compile')).toBe('summarise');
+    expect(surveyStage(q(0, 20), 'wiki.fetch_compile')).toBe('summarise');
+    expect(surveyFraction(q(0, 4), 'fulltext')).toBe(0.2);
+    // 进度行里两个数都写；说明里不再重复数字
+    setLang('zh');
+    expect(surveyProgressText(q(5, 9))).toContain('已取全文 9/20 · 已写解读 5/20');
+    expect(surveyStageCaption('summarise', q(5, 9), [])).toBe('每篇取到全文就写它的解读，拿不到全文的改用摘要');
+    // 旧引擎没有 full_text：不写全文的数
+    expect(surveyProgressText(p(85, 85, 25, 5, 20))).not.toContain('全文');
+  });
+
   it('has a fraction only for the steps that have a total', () => {
     expect(surveyFraction(p(120, 0, 0, 0, 0))).toBeNull();
     expect(surveyFraction(p(200, 50, 10, 0, 10))).toBe(0.25);
