@@ -158,7 +158,11 @@ async def get_concept(
     papers = await concepts_service.papers_of_concept(
         session, concept.id, library_id=scope_library_id
     )
-    related = await concepts_service.related_concepts(session, concept)
+    related = await concepts_service.related_concepts(
+        session,
+        concept,
+        library_ids=[scope_library_id] if scope_library_id is not None else None,
+    )
     base = _concept_read(concept, len(papers), project_id, library_id)
     return ConceptDetail(
         **base.model_dump(),

@@ -174,6 +174,12 @@ def library_concept_ids(library_ids: Sequence[uuid.UUID] | Select) -> Select:
     )
 
 
+def library_paper_ids(library_ids: Sequence[uuid.UUID] | Select) -> Select:
+    """「这些库里有哪些论文」的 paper_id 子查询（成员行在就算，与概念详情列论文同一口径）。"""
+    scope = library_ids if isinstance(library_ids, Select) else list(library_ids)
+    return select(LibraryPaper.paper_id).where(LibraryPaper.library_id.in_(scope))
+
+
 async def list_concepts(
     session: AsyncSession,
     *,
@@ -184,14 +190,19 @@ async def list_concepts(
     """方向库并集概念列表（附 paper_count）。传单库时给 ``[library_id]``；课题作用域
     传关联库并集。空列表 = 无语料，返回空。
 
-    paper_count 是**全平台**引用数（概念本身是全平台一份），与详情页口径一致。"""
+    paper_count 只数**这些库里**用到它的论文，与从库里点进概念详情时列出的论文一致。
+    以前数的是全平台引用数：同一个概念在别的库里也被用到时，列表写「8 篇」、点进去
+    只列出本库的 3 篇。"""
     if not library_ids:
         return []
-    paper_count = func.count(paper_concepts.c.paper_id).label("paper_count")
+    paper_count = func.count(func.distinct(paper_concepts.c.paper_id)).label("paper_count")
     stmt = (
         select(Concept, paper_count)
-        .outerjoin(paper_concepts, paper_concepts.c.concept_id == Concept.id)
-        .where(Concept.id.in_(library_concept_ids(library_ids)))
+        .join(paper_concepts, paper_concepts.c.concept_id == Concept.id)
+        .where(
+            Concept.id.in_(library_concept_ids(library_ids)),
+            paper_concepts.c.paper_id.in_(library_paper_ids(library_ids)),
+        )
         .group_by(Concept.id)
         .order_by(paper_count.desc(), Concept.name)
     )
@@ -219,35 +230,55 @@ async def find_by_name(session: AsyncSession, name: str) -> list[Concept]:
     return list((await session.execute(stmt)).scalars().all())
 
 
-async def paper_count_of(session: AsyncSession, concept_id: uuid.UUID) -> int:
+async def paper_count_of(
+    session: AsyncSession,
+    concept_id: uuid.UUID,
+    *,
+    library_ids: Sequence[uuid.UUID] | None = None,
+) -> int:
+    """用到这个概念的论文数；给了 ``library_ids`` 只数这些库里的（库 / 课题作用域）。"""
     stmt = select(func.count()).where(paper_concepts.c.concept_id == concept_id)
+    if library_ids is not None:
+        stmt = stmt.where(paper_concepts.c.paper_id.in_(library_paper_ids(library_ids)))
     return int((await session.execute(stmt)).scalar_one())
 
 
 async def papers_of_concept(
-    session: AsyncSession, concept_id: uuid.UUID, *, library_id: uuid.UUID | None = None
+    session: AsyncSession,
+    concept_id: uuid.UUID,
+    *,
+    library_id: uuid.UUID | None = None,
+    library_ids: Sequence[uuid.UUID] | None = None,
 ) -> list[Paper]:
     """关联到这个概念的论文。
 
-    ``library_id`` 给出时只列该库内的（从库的上下文点进概念时用）；不给就是全平台
-    ——词条本身永远是同一份，按库变化的只有这份论文清单。"""
+    ``library_id`` 给出时只列该库内的（从库的上下文点进概念时用；课题作用域给
+    ``library_ids``）；都不给就是全平台——词条本身永远是同一份，按库变化的只有这份
+    论文清单。"""
+    if library_id is not None:
+        library_ids = [library_id]
     stmt = (
         select(Paper)
         .join(paper_concepts, paper_concepts.c.paper_id == Paper.id)
         .where(paper_concepts.c.concept_id == concept_id)
         .order_by(Paper.published_at.desc().nulls_last(), Paper.created_at.desc())
     )
-    if library_id is not None:
-        stmt = stmt.where(
-            Paper.id.in_(select(LibraryPaper.paper_id).where(LibraryPaper.library_id == library_id))
-        )
+    if library_ids is not None:
+        stmt = stmt.where(Paper.id.in_(library_paper_ids(library_ids)))
     return list((await session.execute(stmt)).scalars().all())
 
 
 async def related_concepts(
-    session: AsyncSession, concept: Concept, limit: int = 10
+    session: AsyncSession,
+    concept: Concept,
+    limit: int = 10,
+    *,
+    library_ids: Sequence[uuid.UUID] | None = None,
 ) -> list[tuple[Concept, int]]:
-    """相关概念 = 与本概念共现于同一论文的正式概念，按共现次数取 top N（候选不出现）。"""
+    """相关概念 = 与本概念共现于同一论文的正式概念，按共现次数取 top N（候选不出现）。
+
+    给了 ``library_ids`` 只看这些库里的论文：从库里点进概念时，「相关概念」和共现次数
+    要和这个库对得上，而不是混进别的库的论文。"""
     pc_self = paper_concepts.alias("pc_self")
     pc_other = paper_concepts.alias("pc_other")
     cooccur = func.count().label("cooccur")
@@ -264,6 +295,8 @@ async def related_concepts(
         .order_by(cooccur.desc(), Concept.name)
         .limit(limit)
     )
+    if library_ids is not None:
+        stmt = stmt.where(pc_self.c.paper_id.in_(library_paper_ids(library_ids)))
     return [(c, int(n)) for c, n in (await session.execute(stmt)).all()]
 
 

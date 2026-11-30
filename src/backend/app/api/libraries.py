@@ -758,7 +758,9 @@ async def search_library(
 
     concepts = []
     for concept, score in concept_rows:
-        count = await concepts_service.paper_count_of(session, concept.id)
+        count = await concepts_service.paper_count_of(
+            session, concept.id, library_ids=[library.id]
+        )
         concepts.append(
             ScoredConcept(
                 id=concept.id,

@@ -102,9 +102,13 @@ async def search(
         session, project_id=project_id, q=q, limit=limit
     )
 
+    # 概念的篇数与课题的论文列表同一作用域：只数课题关联库里用到它的论文
+    source_library_ids = await libraries_service.get_source_library_ids(session, project_id)
     concepts = []
     for concept, score in concept_rows:
-        count = await concepts_service.paper_count_of(session, concept.id)
+        count = await concepts_service.paper_count_of(
+            session, concept.id, library_ids=source_library_ids
+        )
         concepts.append(
             ScoredConcept(
                 id=concept.id,
@@ -122,7 +126,7 @@ async def search(
         paper_ids=[p.id for p, _ in paper_rows],
         user_id=user.id,
         # 库标签按课题的关联库并集显示（同论文列表口径）
-        library_ids=await libraries_service.get_source_library_ids(session, project_id),
+        library_ids=source_library_ids,
     )
     papers = [
         ScoredPaper(**(PaperRead.model_validate(p).model_dump() | extras[p.id]), score=s)

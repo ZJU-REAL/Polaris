@@ -267,8 +267,12 @@ async def get_concept(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             concept = (await session.execute(stmt)).scalars().first()
         if concept is None:
             return {"name": name, "found": False, "note": "概念库中没有该概念"}
-        related = await concepts_service.related_concepts(session, concept)
-        papers = await concepts_service.papers_of_concept(session, concept.id)
+        related = await concepts_service.related_concepts(
+            session, concept, library_ids=library_ids
+        )
+        papers = await concepts_service.papers_of_concept(
+            session, concept.id, library_ids=library_ids
+        )
         return {
             "name": concept.name,
             "found": True,
