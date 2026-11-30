@@ -167,6 +167,33 @@ class SearchHitRead(BaseModel):
     promoted_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    # 推荐理由：给人看的短句（按请求语言渲染），以及它们的 code + 参数；打分的数字
+    # 在 score_breakdown（{维度: {value, weight}}）。scores.reasons 也换成这几句短句，
+    # 不再是打分公式（老界面直接读它）。见 services/literature/hit_reasons.py。
+    reasons: list[str] = Field(default_factory=list)
+    reasons_i18n: list[dict[str, Any]] = Field(default_factory=list)
+    score_breakdown: dict[str, dict[str, float]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _readable_reasons(self) -> "SearchHitRead":
+        from app.services.literature.hit_reasons import hit_reason_view
+
+        # 响应序列化会把已经算好的出参再校验一遍：那时 scores.reasons 已是短句、公式
+        # 里的权重已经不在了，再算一次会丢掉 code 和权重——算过就不再算
+        if self.reasons or self.reasons_i18n or self.score_breakdown:
+            return self
+        view = hit_reason_view(
+            self.scores,
+            citation_count=self.citation_count,
+            year=self.year,
+            metadata=self.metadata_snapshot,
+        )
+        self.reasons = view["reasons"]
+        self.reasons_i18n = view["reasons_i18n"]
+        self.score_breakdown = view["score_breakdown"]
+        if isinstance(self.scores, dict):
+            self.scores = {**self.scores, "reasons": list(self.reasons)}
+        return self
 
 
 class SearchHitPage(BaseModel):

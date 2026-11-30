@@ -220,7 +220,8 @@ function HitRow({
 }) {
   const translated = translatedFields(translation);
   const overall = percentage(hit.scores?.overall);
-  const reasons = translated?.inclusion_rationale ?? readableReasons(hit);
+  // 译文只含人或模型写的理由；没有时用引擎按界面语言写好的那几句
+  const reasons = translated?.inclusion_rationale?.length ? translated.inclusion_rationale : readableReasons(hit);
   const abstract = translated?.abstract || hit.abstract;
   // 期刊名常常很长，放最后，截断时丢的是它而不是匹配度和引用数
   const meta = [

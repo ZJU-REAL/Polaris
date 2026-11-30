@@ -38,7 +38,12 @@ from app.services.interdisciplinary_retrieval import rerank_interdisciplinary
 from app.services.literature import discovery_runs
 from app.services.literature import sources as source_registry
 from app.services.literature.discovery import candidate_dedup_key, validate_candidate
-from app.services.literature.discovery_ranking import SCORING_VERSION, rank_candidates
+from app.services.literature.discovery_ranking import (
+    SCORING_VERSION,
+    normalized_score_weights,
+    rank_candidates,
+)
+from app.services.literature.hit_reasons import stored_scores_fields
 from app.services.literature.multi_source import ProviderRequestError
 from app.services.literature.retrieval_quality import (
     ExecutableQuery,
@@ -548,7 +553,11 @@ async def run_discovery(
                     **item.dimensions,
                     "overall": item.score,
                     "tier": item.tier,
-                    "reasons": list(item.reasons),
+                    # 理由不存打分公式：数字进 breakdown，给人看的话读的时候按分项得分
+                    # 和请求语言生成（services/literature/hit_reasons.py）
+                    **stored_scores_fields(
+                        item.reasons, item.dimensions, normalized_score_weights(weights)
+                    ),
                     "scoring_version": SCORING_VERSION,
                     "ranking_mode": ranking_snapshot["mode"],
                     "ranking_model": ranking_snapshot.get("model"),

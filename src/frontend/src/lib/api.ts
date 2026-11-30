@@ -1472,6 +1472,10 @@ export interface LiteratureSearchHit {
   promoted_at: string | null;
   created_at: string;
   updated_at: string;
+  /** 推荐理由：引擎按请求语言写好的短句（scores.reasons 也是这几句）；数字在 score_breakdown */
+  reasons?: string[];
+  reasons_i18n?: { code: string; params?: Record<string, unknown> }[];
+  score_breakdown?: Record<string, { value?: number; weight?: number }>;
 }
 
 export interface LiteratureSearchHitPage {

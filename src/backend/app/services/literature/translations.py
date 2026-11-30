@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.llm.base import Message
 from app.models.literature_discovery import LiteratureHitTranslation, LiteratureSearchHit
+from app.services.literature.hit_reasons import written_reasons
 
 TRANSLATION_STAGE = "translation"
 _LANGUAGE_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
@@ -44,17 +45,12 @@ def normalize_target_language(value: str) -> str:
 
 
 def source_fields(hit: LiteratureSearchHit) -> dict[str, Any]:
-    scores = hit.scores if isinstance(hit.scores, Mapping) else {}
-    reasons = scores.get("reasons")
-    if isinstance(reasons, list):
-        rationale = [str(item) for item in reasons if str(item).strip()]
-    else:
-        value = scores.get("rationale") or scores.get("reason")
-        rationale = [str(value)] if value else []
+    # 只翻人或模型写的理由：打分公式不是理由，按分项得分生成的那几句读的时候已经按
+    # 界面语言渲染好了（services/literature/hit_reasons.py），都不需要翻译
     return {
         "title": hit.title,
         "abstract": hit.abstract,
-        "inclusion_rationale": rationale,
+        "inclusion_rationale": written_reasons(hit.scores),
     }
 
 

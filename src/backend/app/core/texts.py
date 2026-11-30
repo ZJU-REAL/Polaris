@@ -407,6 +407,23 @@ _define(
 )
 
 
+# ---- 检索结果的推荐理由（services/literature/hit_reasons.py） ----
+
+_define(
+    {
+        "discovery.reason.relevance_high": ("与检索主题高度相关", "Closely matches the search topic"),
+        "discovery.reason.relevance_some": ("与检索主题部分相关", "Partly matches the search topic"),
+        "discovery.reason.relevance_low": (
+            "与检索主题关系不大",
+            "Only loosely related to the search topic",
+        ),
+        "discovery.reason.cited": ("被引 {count} 次", "Cited {count:plural:time:times}"),
+        "discovery.reason.recent": ("{year} 年的新工作", "Recent work from {year}"),
+        "discovery.reason.sources": ("{count} 个来源都检索到了", "Found in {count} sources"),
+        "discovery.reason.bridge": ("连接了不同学科", "Connects different disciplines"),
+    }
+)
+
 # ---- 渲染 ----
 
 

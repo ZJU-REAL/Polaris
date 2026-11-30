@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import current_active_user
 from app.core.db import get_session
+from app.core.lang import tr
 from app.core.llm.router import get_llm_router
 from app.core.queue import TaskQueue, get_task_queue
 from app.core.redis import get_redis_dep
@@ -574,6 +575,7 @@ async def promote_hits(
         ensure_membership,
         find_pool_paper,
     )
+    from app.services.literature.hit_reasons import hit_reason_view
     from app.services.paper_assets import create_or_reuse_asset, storage_path_for_blob
     from app.services.paper_enrich import SUMMARIZE_BATCH_MAX, launch_paper_enrichment
 
@@ -627,11 +629,14 @@ async def promote_hits(
                 session.add(paper)
                 await session.flush()
         scores = hit.scores if isinstance(hit.scores, dict) else {}
-        reasons = scores.get("reasons")
-        if isinstance(reasons, list):
-            rationale = "; ".join(str(reason) for reason in reasons if str(reason).strip())
-        else:
-            rationale = scores.get("reason") or scores.get("rationale")
+        # 收录理由用给人看的那几句（不是打分公式）；补全里的相关性打分会再写一遍
+        reasons = hit_reason_view(
+            scores,
+            citation_count=hit.citation_count,
+            year=hit.year,
+            metadata=hit.metadata_snapshot,
+        )["reasons"]
+        rationale = tr("；", "; ").join(reasons) or None
         # 用户亲手挑进来的 = 人工纳入（included），与按 DOI / arXiv 手动添加同一口径。
         # 以前存成 candidate：候选是「任务找到、还没打分」的论文，论文列表和计数都不算，
         # 于是界面说「已加入 2 篇」，论文却哪儿都看不到。打分、解读照常由下面的补全做，
