@@ -246,7 +246,7 @@ async def add_paper_manually(
         )
     except paper_import_service.ParseFailedError as e:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"PARSE_FAILED: {e}"
+            status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"PARSE_FAILED: {e.localized()}"
         ) from e
     paper_id, user_id = result.paper.id, user.id
     # 后台补全：新建或未处理完整时启动（含针对起源库 definition 的打分）
@@ -330,7 +330,9 @@ async def paper_task_events(
         except (json.JSONDecodeError, TypeError):
             return None
         event = str(payload.get("event", "message"))
-        return event, _sse_frame(event, payload.get("data"))
+        # 带 code 的失败原因按订阅者的界面语言重新渲染（批量添加里单篇的原因等）
+        data = paper_enrich_service.localize_task_event(payload.get("data"))
+        return event, _sse_frame(event, data)
 
     async def stream() -> AsyncIterator[str]:
         # 先订阅频道（不漏后续实时事件），再回放持久化历史：pub/sub 不补发，

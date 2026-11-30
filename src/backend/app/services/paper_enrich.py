@@ -652,6 +652,54 @@ async def _run_enrichment(
         )
 
 
+def coded_error_fields(i18n: dict[str, Any], detail: str) -> dict[str, Any]:
+    """批量添加里一篇没加进来的原因：``error`` 是按当前语言渲染好的一句话，
+    ``error_code`` / ``error_params`` 是它的 code + 参数（core/texts.py，界面可以自己出文案；
+    SSE 转发时按订阅者的语言重新渲染），``error_detail`` 是原始说明（排查用）。"""
+    from app.core.texts import render
+
+    return {
+        "error": render(i18n) or detail,
+        "error_code": i18n["code"],
+        "error_params": dict(i18n.get("params") or {}),
+        "error_detail": detail,
+    }
+
+
+def failure_error_fields(exc: BaseException) -> dict[str, Any]:
+    """意外失败（网络、超时、程序出错……）按错误分类给一句话，原始异常放进 detail。"""
+    from app.agents.voyage.failures import classify_failure
+    from app.core.texts import coded
+
+    code = classify_failure(exc).code
+    try:
+        i18n = coded(f"error.code.{code}")
+    except KeyError:
+        i18n = coded("error.code.INTERNAL")
+    return coded_error_fields(i18n, f"{type(exc).__name__}: {exc}")
+
+
+def localize_task_event(data: Any) -> Any:
+    """论文任务事件里带 code 的那几句（``error`` / ``message``）按当前请求语言重新渲染。"""
+    from app.core.texts import render
+
+    if not isinstance(data, dict):
+        return data
+    out = data
+    for text_key, code_key, params_key in (
+        ("error", "error_code", "error_params"),
+        ("message", "message_code", "message_params"),
+    ):
+        code = data.get(code_key)
+        if not isinstance(code, str):
+            continue
+        params = data.get(params_key)
+        text = render({"code": code, "params": params if isinstance(params, dict) else {}})
+        if text:
+            out = {**out, text_key: text}
+    return out
+
+
 def _batch_input_summary(item: dict[str, Any]) -> tuple[str, str]:
     for source in ("arxiv_id", "doi", "pmid", "corpus_id", "bibtex"):
         value = item.get(source)
@@ -673,6 +721,7 @@ async def _run_batch_import(
     """逐项导入、独立提交，再受控并发补全；一项失败不回滚其它项。"""
     from app.core.db import get_sessionmaker
     from app.core.events import EventBus, publish_paper_task_event
+    from app.core.texts import coded
     from app.services import paper_import as paper_import_service
 
     bus = EventBus(redis)
@@ -693,8 +742,18 @@ async def _run_batch_import(
                 async with get_sessionmaker()() as session:
                     library = await session.get(DirectionLibrary, library_id)
                     if library is None:
+                        missing = coded_error_fields(
+                            coded("import.library_missing"), "library not found"
+                        )
                         await publish_paper_task_event(
-                            bus, task_id, "error", {"message": "library not found"}
+                            bus,
+                            task_id,
+                            "error",
+                            {
+                                "message": missing["error"],
+                                "message_code": missing["error_code"],
+                                "message_params": missing["error_params"],
+                            },
                         )
                         return
                     try:
@@ -717,7 +776,11 @@ async def _run_batch_import(
                             processing=False,
                         )
                     except paper_import_service.ParseFailedError as e:
-                        event.update(status="invalid", error=str(e), processing=False)
+                        if e.i18n is not None:
+                            event.update(coded_error_fields(e.i18n, str(e)))
+                        else:
+                            event.update(error=str(e), error_detail=str(e))
+                        event.update(status="invalid", processing=False)
                     else:
                         paper = result.paper
                         processing = result.created or not await paper_processing_complete(
@@ -745,7 +808,8 @@ async def _run_batch_import(
                 raise
             except Exception as e:  # noqa: BLE001 — 单项隔离，继续处理后续输入
                 logger.exception("batch paper import item %d failed", index)
-                event.update(status="failed", error=f"{type(e).__name__}: {e}", processing=False)
+                event.update(failure_error_fields(e))
+                event.update(status="failed", processing=False)
 
             status_name = str(event["status"])
             totals[status_name] += 1
@@ -777,8 +841,17 @@ async def _run_batch_import(
     except Exception as e:  # noqa: BLE001
         logger.exception("batch paper import task failed: %s", task_id)
         try:
+            failed = failure_error_fields(e)
             await publish_paper_task_event(
-                bus, task_id, "error", {"message": f"{type(e).__name__}: {e}"}
+                bus,
+                task_id,
+                "error",
+                {
+                    "message": failed["error"],
+                    "message_code": failed["error_code"],
+                    "message_params": failed["error_params"],
+                    "detail": failed["error_detail"],
+                },
             )
         except Exception:  # noqa: BLE001
             logger.warning("failed to publish batch paper task error event", exc_info=True)

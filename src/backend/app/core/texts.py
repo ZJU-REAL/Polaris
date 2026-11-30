@@ -424,6 +424,55 @@ _define(
     }
 )
 
+# ---- 添加论文：解析失败的原因（paper_import.ParseFailedError）、批量添加里单篇的结果 ----
+#
+# 中文与改造前 paper_import 里写死的句子一字不差（单篇添加接口的 PARSE_FAILED 详情不变）。
+
+_define(
+    {
+        "import.bibtex_unreadable": (
+            "bibtex 解析出错（{error}）",
+            "Couldn’t read the BibTeX entry ({error})",
+        ),
+        "import.bibtex_empty": ("bibtex 里没有可识别的条目", "No BibTeX entry found"),
+        "import.bibtex_no_title": ("bibtex 条目缺少 title", "The BibTeX entry has no title"),
+        "import.arxiv_limited_not_found": (
+            "arXiv 正在限流，OpenAlex 上也查不到 {id}",
+            "arXiv is limiting requests and OpenAlex has no record of {id}",
+        ),
+        "import.arxiv_not_found": ("arxiv 上查不到编号 {id}", "arXiv has no paper {id}"),
+        "import.doi_not_found": ("OpenAlex 上查不到 DOI {doi}", "OpenAlex has no record of DOI {doi}"),
+        "import.pmid_invalid": (
+            "PMID 必须是数字，例如 31452104（收到 {value}）",
+            "A PMID is a number, such as 31452104 (got {value})",
+        ),
+        "import.pmid_lookup_failed": (
+            "查询 PMID {pmid} 失败（{error}）",
+            "Couldn’t look up PMID {pmid} ({error})",
+        ),
+        "import.pmid_not_found": ("OpenAlex 上查不到 PMID {pmid}", "OpenAlex has no record of PMID {pmid}"),
+        "import.corpus_id_invalid": (
+            "Corpus ID 必须是正整数，例如 13756489",
+            "A Corpus ID is a positive number, such as 13756489",
+        ),
+        "import.corpus_id_lookup_failed": (
+            "Semantic Scholar 上查不到 Corpus ID {corpus_id}（{error}）",
+            "Couldn’t look up Corpus ID {corpus_id} on Semantic Scholar ({error})",
+        ),
+        "import.corpus_id_not_found": (
+            "Semantic Scholar 上查不到 Corpus ID {corpus_id}",
+            "Semantic Scholar has no paper with Corpus ID {corpus_id}",
+        ),
+        "import.title_not_found": (
+            "按标题没有找到这篇论文，请提供 arXiv 编号、DOI 或 PMID",
+            "No paper with this title was found. Give its arXiv ID, DOI or PMID.",
+        ),
+        "import.no_library": ("课题未关联可写入的文献库", "The topic has no library to add papers to"),
+        "import.library_missing": ("这个文献库已经不在了", "This library no longer exists"),
+    }
+)
+
+
 # ---- 渲染 ----
 
 

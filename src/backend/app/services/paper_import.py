@@ -10,6 +10,7 @@ from typing import Any, NamedTuple
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.texts import render, say
 from app.models.paper import Paper, new_paper
 from app.services.dedup import dedup_key_for, pool_dedup_key
 from app.services.libraries import (
@@ -44,7 +45,28 @@ def _source(source_id: str) -> Any:
 
 
 class ParseFailedError(Exception):
-    """来源解析失败（arxiv/DOI 查不到、bibtex 不合法等），str(e) 为原因。"""
+    """来源解析失败（arxiv/DOI 查不到、bibtex 不合法等），str(e) 为原因（中文原句）。
+
+    用 :meth:`coded` 抛的带一份 ``i18n``（``core/texts.py`` 的 ``import.*`` code + 参数），
+    界面按请求语言渲染（:meth:`localized`）；``str(e)`` 仍是原来那句中文，老调用方不变。
+    """
+
+    def __init__(self, message: str, *, i18n: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.i18n = i18n
+
+    @classmethod
+    def coded(cls, code: str, **params: Any) -> "ParseFailedError":
+        text, i18n = say(f"import.{code}", **params)
+        return cls(text, i18n=i18n)
+
+    @property
+    def code(self) -> str | None:
+        return self.i18n["code"] if self.i18n else None
+
+    def localized(self, lang: str | None = None) -> str:
+        """按语言（缺省：当前请求的语言）渲染的原因；没有 code 的老写法原样返回。"""
+        return (render(self.i18n, lang=lang) if self.i18n else None) or str(self)
 
 
 class DuplicatePaperError(Exception):
@@ -72,13 +94,13 @@ def parse_bibtex_entry(bibtex: str) -> dict[str, Any]:
         parser.ignore_nonstandard_types = False
         db = bibtexparser.loads(bibtex, parser=parser)
     except Exception as e:  # noqa: BLE001 — bibtexparser 解析异常统一归为解析失败
-        raise ParseFailedError(f"bibtex 解析出错（{type(e).__name__}）") from e
+        raise ParseFailedError.coded("bibtex_unreadable", error=type(e).__name__) from e
     if not db.entries:
-        raise ParseFailedError("bibtex 里没有可识别的条目")
+        raise ParseFailedError.coded("bibtex_empty")
     entry = db.entries[0]
     title = _clean(entry.get("title"))
     if not title:
-        raise ParseFailedError("bibtex 条目缺少 title")
+        raise ParseFailedError.coded("bibtex_no_title")
     authors = [
         {"name": name}
         for raw in (entry.get("author") or "").split(" and ")
@@ -124,7 +146,7 @@ async def _fields_from_openalex_arxiv(arxiv_id: str) -> dict[str, Any]:
     normalized = normalize_arxiv_id(arxiv_id)
     meta = await _source("openalex").resolve("arxiv", normalized)
     if meta is None or not meta.get("title"):
-        raise ParseFailedError(f"arXiv 正在限流，OpenAlex 上也查不到 {normalized}")
+        raise ParseFailedError.coded("arxiv_limited_not_found", id=normalized)
     return {
         "title": meta["title"],
         "authors": meta.get("authors"),
@@ -158,7 +180,7 @@ async def _fields_from_arxiv_source(arxiv_id: str) -> dict[str, Any]:
     """arXiv 本尊解析一个编号（级联首选；限流上抛给级联循环兜底）。"""
     entry = await _source("arxiv").resolve("arxiv", arxiv_id)
     if entry is None:
-        raise ParseFailedError(f"arxiv 上查不到编号 {arxiv_id}")
+        raise ParseFailedError.coded("arxiv_not_found", id=arxiv_id)
     return _fields_from_arxiv_entry(entry, arxiv_id)
 
 
@@ -188,7 +210,7 @@ async def _fields_from_arxiv(arxiv_id: str) -> dict[str, Any]:
             if index + 1 >= len(chain):
                 raise
             logger.warning("arxiv rate-limited, falling back to OpenAlex for %s", normalized)
-    raise ParseFailedError(f"arxiv 上查不到编号 {normalized}")  # chain 为空的防御位
+    raise ParseFailedError.coded("arxiv_not_found", id=normalized)  # chain 为空的防御位
 
 
 #: 批量解析里「逐项兜底」的墙钟预算。接口是同步的，超了就把剩下的记成查不到，
@@ -300,7 +322,7 @@ async def _fields_from_doi(doi: str) -> dict[str, Any]:
     # DOI 目前只有 OpenAlex 能解析（resolvers_for("doi")）；注册新源后自动排进级联
     meta = await _source("openalex").resolve("doi", doi)
     if meta is None or not meta.get("title"):
-        raise ParseFailedError(f"OpenAlex 上查不到 DOI {doi}")
+        raise ParseFailedError.coded("doi_not_found", doi=doi)
     return {
         "title": meta["title"],
         "authors": meta.get("authors"),
@@ -320,13 +342,15 @@ async def _fields_from_pmid(pmid: str) -> dict[str, Any]:
     try:
         normalized = normalize_pmid(pmid)
     except ValueError as e:
-        raise ParseFailedError(f"PMID 必须是数字，例如 31452104（收到 {pmid!r}）") from e
+        raise ParseFailedError.coded("pmid_invalid", value=repr(pmid)) from e
     try:
         meta = await _source("openalex").resolve("pmid", normalized)
     except Exception as e:  # noqa: BLE001 - upstream failures become a readable import error
-        raise ParseFailedError(f"查询 PMID {normalized} 失败（{type(e).__name__}）") from e
+        raise ParseFailedError.coded(
+            "pmid_lookup_failed", pmid=normalized, error=type(e).__name__
+        ) from e
     if meta is None or not meta.get("title"):
-        raise ParseFailedError(f"OpenAlex 上查不到 PMID {normalized}")
+        raise ParseFailedError.coded("pmid_not_found", pmid=normalized)
     doi = meta.get("doi")
     return {
         "title": meta["title"],
@@ -348,7 +372,7 @@ def normalize_corpus_id(raw: str) -> str:
     if value.lower().startswith("corpusid:"):
         value = value.split(":", 1)[1].strip()
     if not value.isdigit() or int(value) <= 0:
-        raise ParseFailedError("Corpus ID 必须是正整数，例如 13756489")
+        raise ParseFailedError.coded("corpus_id_invalid")
     return str(int(value))
 
 
@@ -357,12 +381,12 @@ async def _fields_from_corpus_id(corpus_id: str) -> dict[str, Any]:
     try:
         meta = await _source("semantic").resolve("corpus_id", normalized)
     except Exception as e:  # noqa: BLE001 - upstream failures become a readable import error
-        raise ParseFailedError(
-            f"Semantic Scholar 上查不到 Corpus ID {normalized}（{type(e).__name__}）"
+        raise ParseFailedError.coded(
+            "corpus_id_lookup_failed", corpus_id=normalized, error=type(e).__name__
         ) from e
     title = _clean(meta.get("title"))
     if not title:
-        raise ParseFailedError(f"Semantic Scholar 上查不到 Corpus ID {normalized}")
+        raise ParseFailedError.coded("corpus_id_not_found", corpus_id=normalized)
     external = meta.get("externalIds") or {}
     arxiv_id = normalize_arxiv_id(str(external["ArXiv"])) if external.get("ArXiv") else None
     doi = _clean(str(external["DOI"])) if external.get("DOI") else None
@@ -500,7 +524,7 @@ async def resolve_or_create_pool_paper(
         or (corpus_id and corpus_id.strip())
         or (bibtex and bibtex.strip())
     ):
-        raise ParseFailedError("按标题没有找到这篇论文，请提供 arXiv 编号、DOI 或 PMID")
+        raise ParseFailedError.coded("title_not_found")
     fields = await resolve_fields(
         arxiv_id=arxiv_id, doi=doi, corpus_id=corpus_id, bibtex=bibtex, pmid=pmid
     )
@@ -540,7 +564,7 @@ async def add_manual_paper(
     # 人工导入落在课题起源库上；课题必须有一个可解析的库（隐式库常态存在）
     library = await get_library_for_project(session, project_id)
     if library is None:
-        raise ParseFailedError("课题未关联可写入的文献库")
+        raise ParseFailedError.coded("no_library")
     return await add_manual_paper_to_library(
         session,
         library=library,

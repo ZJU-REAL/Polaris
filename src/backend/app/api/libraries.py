@@ -895,7 +895,7 @@ async def add_library_paper_manually(
         ) from e
     except paper_import_service.ParseFailedError as e:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"PARSE_FAILED: {e}"
+            status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"PARSE_FAILED: {e.localized()}"
         ) from e
     paper_id, user_id, project_id = result.paper.id, user.id, library.project_id
     task_id: str | None = None

@@ -160,7 +160,7 @@ async def import_to_shelf(
         )
     except paper_import_service.ParseFailedError as e:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"PARSE_FAILED: {e}"
+            status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"PARSE_FAILED: {e.localized()}"
         ) from e
     task_id: str | None = None
     already_done = await paper_enrich_service.paper_processing_complete(session, result.paper)

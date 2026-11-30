@@ -251,7 +251,7 @@ async def import_entry(
         )
     except paper_import_service.ParseFailedError as e:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"PARSE_FAILED: {e}"
+            status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"PARSE_FAILED: {e.localized()}"
         ) from e
     # 收藏走个人库的既有路径：已有条目（含回收站里的）复活并置 saved，不会建第二行
     entry = await library_service.save_paper(session, user_id=user.id, paper=result.paper)
