@@ -4,7 +4,6 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { Icon } from '../../components/ui/Icon';
 import { Modal } from '../../components/ui/Modal';
 import { FormField } from '../../components/ui/FormField';
-import { Segmented } from '../../components/ui/Segmented';
 import { AiDisclosureModal } from '../../components/ui/AiDisclosureModal';
 import { toast } from '../../components/ui/Toast';
 import {
@@ -21,6 +20,8 @@ import { enCount } from './shared/stepUtils';
 import { StatusDot, type DotTone } from './shared/StatusDot';
 import { ConfigRow } from './shared/ConfigRow';
 import { Switch } from '../../components/ui/Switch';
+// 安静的视图切换（.pl-qtab）和论文列表同一份样式
+import '../shared/papers.css';
 import {
   buildReport,
   flattenTree,
@@ -688,86 +689,106 @@ function ReportView({
 }) {
   const { alive, pruned } = useMemo(() => buildReport(nodes), [nodes]);
   const statusById = useMemo(() => new Map(nodes.map((n) => [n.id, n.status])), [nodes]);
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const toggle = (id: string) =>
+    setOpen((old) => {
+      const next = new Set(old);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {active && (
-        <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
-          {tr('任务仍在进行，排名可能变化。', 'Still running; the ranking may change.')}
-        </div>
-      )}
-      {alive.length === 0 && (
-        <div style={{ fontSize: 13, color: 'var(--text-3)' }}>
-          {tr('所有假设都已放弃。', 'Every hypothesis was dropped.')}
-        </div>
-      )}
-      {alive.map((n, i) => {
-        const m = NODE_STATUS_META[n.status] ?? OPEN_META;
-        const grounding = parseGrounding(n.grounding);
-        const groups = stanceGroups(grounding);
-        const ratio = supportRatio(grounding);
-        return (
-          <div key={n.id} style={{ borderTop: i > 0 ? '0.5px solid var(--border)' : 'none', padding: i > 0 ? '12px 0 2px' : '2px 0' }}>
-            <div className="row gap8" style={{ alignItems: 'flex-start' }}>
-              <span className="mono" style={{ fontSize: 12, color: 'var(--text-3)', flexShrink: 0, paddingTop: 1 }}>
-                #{i + 1}
-              </span>
-              <span style={{ fontSize: 13, fontWeight: 600, flex: 1, minWidth: 0 }}>{n.statement}</span>
-              <span className="row gap6" style={{ flexShrink: 0, alignItems: 'center' }}>
-                <StatusDot tone={m.tone} label={tr(m.zh, m.en)} />
-                {n.score != null && (
-                  <span className="mono" style={{ fontSize: 11, color: 'var(--text-3)' }}>{n.score.toFixed(2)}</span>
-                )}
-              </span>
-            </div>
-            <SupportBar ratio={ratio} style={{ marginTop: 10 }} />
-            {/* 三组证据摘要：只列子命题；引用与原文片段在下面的完整证据卡里 */}
-            {(['support', 'refute', 'speculation'] as const).map(
-              (k) =>
-                groups[k].length > 0 && (
-                  <div key={k} style={{ marginTop: 8 }}>
-                    <div style={{ fontSize: 11, fontWeight: 600, color: STANCE_META[k].color, marginBottom: 2 }}>
-                      {tr(STANCE_META[k].zh, STANCE_META[k].en)}（{groups[k].length}）
-                    </div>
-                    {groups[k].map((e, j) => (
-                      <div key={j} style={{ fontSize: 12, color: 'var(--text-2)', lineHeight: 1.6 }}>
-                        · {e.subclaim}
-                      </div>
-                    ))}
-                  </div>
-                ),
-            )}
-            {(grounding.length > 0 || n.novelty_report || n.feasibility) && (
-              <details style={{ marginTop: 10 }}>
-                <summary style={{ fontSize: 12, color: 'var(--accent-text)', cursor: 'pointer', userSelect: 'none' }}>
-                  {tr('查看完整证据', 'Show full evidence')}
-                </summary>
-                <NodeDetailPanel node={n} pruneReason={null} style={{ marginTop: 8 }} />
-              </details>
-            )}
-          </div>
-        );
-      })}
-      {/* 被剪分支附录：§8.2 防择优汇报——放弃的路径与原因也是方案的一部分 */}
+    <div className="hrep" data-testid="hyp-report">
+      <p className="hr-lead">
+        {alive.length > 0
+          ? tr(`按评分从高到低排的 ${alive.length} 个假设`, `${alive.length} hypotheses, best score first`)
+          : tr('所有假设都已放弃。', 'Every hypothesis was dropped.')}
+        {pruned.length > 0 ? tr(`，另有 ${pruned.length} 个放弃了`, `; ${pruned.length} dropped`) : ''}
+        {active ? tr('。任务还在进行，排名可能变化。', '. Still running; the ranking may change.') : tr('。', '.')}
+      </p>
+      <ol className="hr-list">
+        {alive.map((n, i) => {
+          const m = NODE_STATUS_META[n.status] ?? OPEN_META;
+          const grounding = parseGrounding(n.grounding);
+          const groups = stanceGroups(grounding);
+          const ratio = supportRatio(grounding);
+          const isOpen = open.has(n.id);
+          const counts = (['support', 'refute', 'speculation'] as const)
+            .filter((k) => groups[k].length > 0)
+            .map((k) =>
+              k === 'speculation'
+                ? tr(`${groups[k].length} 条没有文献`, `${groups[k].length} without evidence`)
+                : tr(`${STANCE_META[k].zh} ${groups[k].length}`, `${groups[k].length} ${k === 'support' ? 'support' : 'refute'}`),
+            );
+          return (
+            <li key={n.id} className={'hr-item' + (isOpen ? ' is-open' : '')} data-testid="hyp-report-item">
+              <button type="button" className="hr-head" aria-expanded={isOpen} onClick={() => toggle(n.id)}>
+                <span className="hr-rank">{i + 1}</span>
+                <span className="hr-main">
+                  <span className="hr-statement">{n.statement}</span>
+                  <span className="hr-meta">
+                    <StatusDot tone={m.tone} label={tr(m.zh, m.en)} />
+                    <span>
+                      {[
+                        n.score != null ? tr(`评分 ${n.score.toFixed(2)}`, `score ${n.score.toFixed(2)}`) : null,
+                        ratio !== null ? tr(`${Math.round(ratio * 100)}% 有文献支持`, `${Math.round(ratio * 100)}% backed by papers`) : null,
+                        ...counts,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </span>
+                </span>
+                <span className="hr-chev" style={{ transform: isOpen ? 'rotate(90deg)' : 'none' }}>
+                  <Icon name="chevron" size={12} />
+                </span>
+              </button>
+              {isOpen && (
+                <div className="hr-body">
+                  {/* 三组子命题：一眼看出哪些有文献、哪些相反、哪些只是推测 */}
+                  {(['support', 'refute', 'speculation'] as const).map(
+                    (k) =>
+                      groups[k].length > 0 && (
+                        <div key={k} className="hr-group">
+                          <div className="hr-group-h">{tr(STANCE_META[k].zh, STANCE_META[k].en)}</div>
+                          <ul>
+                            {groups[k].map((e, j) => (
+                              <li key={j}>{e.subclaim}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ),
+                  )}
+                  {(grounding.length > 0 || n.novelty_report || n.feasibility) && (
+                    <details className="hr-more">
+                      <summary>{tr('引用的论文和原文', 'Cited papers and passages')}</summary>
+                      <NodeDetailPanel node={n} pruneReason={null} style={{ marginTop: 8 }} />
+                    </details>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {/* 被剪分支附录：放弃的路径与原因也是方案的一部分 */}
       {pruned.length > 0 && (
-        <details style={{ borderTop: '0.5px solid var(--border)', padding: '12px 0 0' }}>
-          <summary style={{ fontSize: 13, fontWeight: 600, cursor: 'pointer', userSelect: 'none', color: 'var(--text-2)' }}>
-            {tr(`已放弃的分支（${pruned.length}）`, `Dropped branches (${pruned.length})`)}
-          </summary>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+        <details className="hr-pruned">
+          <summary>{tr(`放弃的 ${pruned.length} 个假设和原因`, `The ${pruned.length} dropped hypotheses and why`)}</summary>
+          <ul>
             {pruned.map((n) => (
-              <div key={n.id}>
-                <div style={{ fontSize: 13, color: 'var(--text-2)' }}>{n.statement}</div>
-                <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 1 }}>
-                  {n.score != null && <span className="mono">{tr('评分', 'score')} {n.score.toFixed(2)} · </span>}
+              <li key={n.id}>
+                <div className="hr-pruned-statement">{n.statement}</div>
+                <div className="hr-pruned-why">
                   {pruneReasonText(
                     n,
                     n.parent_id ? statusById.get(n.parent_id) ?? null : null,
                     pruneRecords?.get(n.id),
                   )}
                 </div>
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         </details>
       )}
     </div>
@@ -1122,19 +1143,28 @@ export function DiscoveryPanel({ voyage }: { voyage: VoyageRead }) {
             {tr(`${nodes.length} 个假设`, enCount(nodes.length, 'hypothesis', 'hypotheses'))}
           </span>
         )}
-        <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 8, alignItems: 'center' }}>
-          <button className="btn btn-ghost sm" onClick={() => setDisclosureModalOpen(true)}>
-            {tr('AI 披露声明', 'AI disclosure')}
-          </button>
-          <Segmented
-            options={[
+        <span className="hr-views" role="tablist" aria-label={tr('看法', 'View')}>
+          {(
+            [
               { v: 'tree' as const, label: tr('树视图', 'Tree') },
               { v: 'report' as const, label: tr('方案报告', 'Report') },
               { v: 'disclosure' as const, label: tr('过程记录', 'Process log') },
-            ]}
-            value={view}
-            onChange={setView}
-          />
+            ]
+          ).map((o) => (
+            <button
+              key={o.v}
+              type="button"
+              role="tab"
+              aria-selected={view === o.v}
+              className={'pl-qtab' + (view === o.v ? ' is-on' : '')}
+              onClick={() => setView(o.v)}
+            >
+              {o.label}
+            </button>
+          ))}
+          <button className="btn btn-plain xs" onClick={() => setDisclosureModalOpen(true)}>
+            {tr('AI 披露声明', 'AI disclosure')}
+          </button>
         </span>
       </div>
       {view === 'disclosure' ? (

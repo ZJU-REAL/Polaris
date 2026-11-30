@@ -134,3 +134,42 @@ span.hyp-caret { cursor: default; }
 .hyp-risk { margin-top: 6px; font-size: var(--fs-sm); line-height: 1.6; color: var(--text-2); overflow-wrap: anywhere; }
 .hyp-risk-label { color: var(--text-3); }
 .hyp-risk .is-clamped { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* —— 假设树「方案报告」（discovery.tsx ReportView）：排好序的安静列表，点开看子命题和证据 —— */
+.hr-views { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.hr-views .btn { margin-left: var(--sp-2); }
+.hr-lead { margin: 0 0 8px; font-size: var(--fs-sm); color: var(--text-3); }
+.hr-list { list-style: none; margin: 0; padding: 0; border-top: 0.5px solid var(--border); }
+.hr-item { border-bottom: 0.5px solid var(--border); }
+.hr-head {
+  width: 100%; display: flex; align-items: flex-start; gap: var(--sp-3); padding: 10px 2px;
+  border: 0; background: transparent; cursor: pointer; text-align: left; font-family: var(--sans); color: inherit;
+}
+.hr-head:hover { background: var(--surface-2); }
+.hr-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+.hr-rank { flex-shrink: 0; width: 18px; padding-top: 1px; font-size: var(--fs-sm); color: var(--text-3); font-variant-numeric: tabular-nums; text-align: right; }
+.hr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.hr-statement {
+  font-size: var(--fs-body); font-weight: 500; line-height: 1.55; color: var(--text); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.hr-item.is-open .hr-statement { -webkit-line-clamp: unset; display: block; }
+.hr-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: var(--fs-sm); color: var(--text-3); }
+.hr-chev { flex-shrink: 0; margin-top: 4px; color: var(--text-3); transition: transform var(--dur-fast) var(--ease-out); }
+.hr-body { padding: 0 2px 14px 32px; }
+.hr-group { margin-top: 6px; }
+.hr-group-h { font-size: var(--fs-sm); font-weight: 500; color: var(--text-2); }
+.hr-group ul { margin: 2px 0 0; padding-left: 18px; }
+.hr-group li { font-size: var(--fs-sm); line-height: 1.6; color: var(--text-2); overflow-wrap: anywhere; }
+.hr-more { margin-top: 10px; }
+.hr-more > summary, .hr-pruned > summary { cursor: pointer; user-select: none; font-size: var(--fs-sm); color: var(--accent-text); }
+.hr-pruned { margin-top: 14px; }
+.hr-pruned > summary { color: var(--text-2); font-weight: 500; }
+.hr-pruned ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.hr-pruned li { padding: 8px 0; border-bottom: 0.5px solid var(--border); }
+.hr-pruned-statement { font-size: var(--fs-sm); color: var(--text-2); line-height: 1.55; overflow-wrap: anywhere; }
+.hr-pruned-why { margin-top: 2px; font-size: var(--fs-sm); color: var(--text-3); }
+@container mainarea (max-width: 900px) {
+  .hr-views { margin-left: 0; width: 100%; }
+  .hr-body { padding-left: 2px; }
+}

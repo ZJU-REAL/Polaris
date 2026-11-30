@@ -501,7 +501,7 @@ export function ExperimentDetailPage() {
   ];
 
   return (
-    <div className={'page fadeup task-page' + (tab === 'code' ? ' exp-wide' : '')}>
+    <div className="page fadeup task-page">
       <Link className="task-back" to={topicPath(exp.project_id, 'experiment')}>
         ← {topicName ? tr(`${topicName} · 实验`, `${topicName} · Experiments`) : tr('实验', 'Experiments')}
       </Link>

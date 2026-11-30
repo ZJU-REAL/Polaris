@@ -2,7 +2,6 @@
    这里只有实验自己多出来的东西。平、安静：靠字号和留白分层。 */
 
 /* ---------- 详情 ---------- */
-.task-page.exp-wide { max-width: 1180px; }
 .exp-tabs {
   display: flex; align-items: stretch; gap: var(--sp-5); margin: var(--sp-5) 0 var(--sp-5);
   border-bottom: 0.5px solid var(--border-2); min-width: 0; overflow-x: auto; scrollbar-width: none;
@@ -105,4 +104,41 @@
   .exp-facts, .exp-plan { grid-template-columns: 84px minmax(0, 1fr); }
   .exp-row-meta { display: none; }
   .exp-need { flex-wrap: wrap; }
+}
+
+/* —— 代码页签（CodeTab.tsx）：和其他页签同宽；长行在查看器里横向滚动 —— */
+.code-head { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; margin-bottom: var(--sp-2); }
+.code-source { flex: 1; min-width: 0; font-size: var(--fs-sm); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-workdir { color: var(--text-3); font-family: var(--mono); font-size: var(--fs-caption); }
+.code-pick { display: none; width: 100%; margin-bottom: var(--sp-2); font-family: var(--mono); font-size: var(--fs-sm); }
+.code-shell {
+  display: grid; grid-template-columns: var(--code-tree-w, 220px) 5px minmax(0, 1fr);
+  height: calc(100vh - 300px); min-height: 420px; overflow: hidden;
+  border: 0.5px solid var(--border); border-radius: var(--radius); background: var(--surface);
+}
+.code-tree { overflow-y: auto; padding: 6px 0; border-right: 0.5px solid var(--border); min-width: 0; }
+.code-row {
+  width: 100%; display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; min-height: 26px;
+  border: 0; background: transparent; cursor: pointer; text-align: left;
+  font-family: var(--sans); font-size: var(--fs-sm); color: var(--text-2);
+}
+.code-row:hover { background: var(--surface-2); color: var(--text); }
+.code-row.is-dir { color: var(--text); font-weight: 500; }
+.code-row.is-on { background: var(--accent-soft-row); color: var(--text); font-weight: 500; }
+.code-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.code-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-size { margin-left: auto; flex-shrink: 0; font-size: var(--fs-caption); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.code-divider { cursor: col-resize; background: transparent; }
+.code-divider:hover { background: var(--border); }
+.code-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.code-file-bar { display: flex; align-items: center; gap: var(--sp-2); padding: 6px 8px 6px 14px; border-bottom: 0.5px solid var(--border); flex-shrink: 0; min-width: 0; }
+.code-file-path { flex: 1; min-width: 0; font-family: var(--mono); font-size: var(--fs-sm); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-note { flex-shrink: 0; font-size: var(--fs-sm); color: var(--text-3); }
+.code-body { flex: 1; min-height: 0; min-width: 0; }
+.code-viewer { height: 100%; overflow: hidden; }
+.code-msg { margin: 0; padding: 20px 16px; font-size: var(--fs-body); color: var(--text-2); }
+@container mainarea (max-width: 900px) {
+  .code-pick { display: block; }
+  .code-shell { grid-template-columns: minmax(0, 1fr); }
+  .code-tree, .code-divider { display: none; }
 }

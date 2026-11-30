@@ -10,15 +10,17 @@ import { json } from '@codemirror/legacy-modes/mode/javascript';
 import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 import { api, type ExperimentCodeEntry, type ExperimentDetail } from '../../lib/api';
 import { Icon } from '../../components/ui/Icon';
-import { EmptyState } from '../../components/ui/EmptyState';
+import { EmptyState, LoadingState } from '../../components/ui/EmptyState';
 import { toast } from '../../components/ui/Toast';
 import { tr } from '../../lib/i18n';
 
 /* ============================================================
-   代码 Tab（VS Code 风格）：左侧文件树（目录可折叠）+ 右侧
-   CodeMirror 只读查看器（行号 / 语法高亮 / 搜索），顶部当前
-   文件路径。SSH 实时读 workdir，实验活动期间自动刷新。
-   颜色全部取 tokens（暗色主题下即编辑器观感）。
+   代码页签：和实验页其他页签同宽（不再把页面撑到 1180px）。
+     一行来源（实时 / 保存的副本 · 目录）+ 下载全部 / 刷新
+     左边安静的文件列表（目录可折叠），右边只读查看器（行号 / 高亮 / 搜索）；
+     长行在查看器里横向滚动，不折行、也不撑开页面。
+     主区窄（≤ 900px）时文件列表换成一个下拉，查看器占满宽度。
+   SSH 实时读 workdir，实验活动期间自动刷新。
    ============================================================ */
 
 function fmtBytes(n: number): string {
@@ -56,9 +58,10 @@ const viewerTheme = EditorView.theme({
     color: 'var(--text)',
   },
   '.cm-content': { fontFamily: 'var(--mono)', padding: '10px 0' },
+  '.cm-scroller': { overflow: 'auto' },
   '.cm-gutters': {
     backgroundColor: 'var(--surface-2)',
-    color: 'var(--text-4)',
+    color: 'var(--text-3)',
     border: 'none',
     fontFamily: 'var(--mono)',
     fontSize: '11px',
@@ -83,14 +86,13 @@ function CodeViewer({ content, path }: { content: string; path: string }) {
           viewerTheme,
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
-          EditorView.lineWrapping,
         ],
       }),
       parent: host,
     });
     return () => view.destroy();
   }, [content, path]);
-  return <div ref={hostRef} style={{ height: '100%', overflow: 'hidden' }} />;
+  return <div ref={hostRef} className="code-viewer" />;
 }
 
 /* ---------------- 文件树 ---------------- */
@@ -142,24 +144,14 @@ function TreeLevel({
         return (
           <div key={d.path}>
             <button
+              type="button"
+              className="code-row is-dir"
+              aria-expanded={!closed}
+              style={{ paddingLeft: 8 + depth * 14 }}
               onClick={() => onToggle(d.path)}
-              className="row gap6"
-              style={{
-                width: '100%',
-                textAlign: 'left',
-                border: 'none',
-                cursor: 'pointer',
-                background: 'transparent',
-                color: 'var(--text-2)',
-                padding: `4px 8px 4px ${8 + depth * 14}px`,
-                alignItems: 'center',
-                fontSize: 13,
-                fontWeight: 600,
-              }}
             >
-              <Icon name="chevron" size={10} style={{ transform: closed ? 'rotate(-90deg)' : 'none', flexShrink: 0 }} />
-              <Icon name="grid" size={12} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-              <span style={{ overflowWrap: 'anywhere' }}>{d.name}</span>
+              <Icon name="chevron" size={10} style={{ transform: closed ? 'none' : 'rotate(90deg)', flexShrink: 0 }} />
+              <span className="code-name">{d.name}</span>
             </button>
             {!closed && (
               <TreeLevel dir={d} depth={depth + 1} selected={selected} collapsed={collapsed} onToggle={onToggle} onSelect={onSelect} />
@@ -173,23 +165,15 @@ function TreeLevel({
         return (
           <button
             key={f.path}
+            type="button"
+            className={'code-row' + (isSel ? ' is-on' : '')}
+            aria-current={isSel ? 'true' : undefined}
+            style={{ paddingLeft: 22 + depth * 14 }}
             onClick={() => onSelect(f.path)}
-            className="row gap6"
-            style={{
-              width: '100%',
-              textAlign: 'left',
-              border: 'none',
-              cursor: 'pointer',
-              background: isSel ? 'var(--accent-soft)' : 'transparent',
-              color: isSel ? 'var(--accent-text)' : 'var(--text-2)',
-              padding: `4px 8px 4px ${22 + depth * 14}px`,
-              alignItems: 'center',
-              fontSize: 13,
-            }}
+            title={f.path}
           >
-            <Icon name="file" size={12} style={{ flexShrink: 0 }} />
-            <span className="mono" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{name}</span>
-            <span className="mono muted" style={{ fontSize: 10, marginLeft: 'auto', flexShrink: 0 }}>{fmtBytes(f.size)}</span>
+            <span className="code-name">{name}</span>
+            <span className="code-size">{fmtBytes(f.size)}</span>
           </button>
         );
       })}
@@ -272,134 +256,110 @@ export function CodeTab({ exp, active }: { exp: ExperimentDetail; active: boolea
     setSelected(prefer.find((p) => files.some((f) => f.path === p)) ?? files[0]!.path);
   }, [files, selected]);
 
-  if (listing.isLoading) {
-    return <div className="muted" style={{ padding: 40 }}>{tr('加载中…', 'Loading…')}</div>;
-  }
+  if (listing.isLoading) return <LoadingState rows={4} />;
   if (files.length === 0) {
     return (
       <EmptyState
         icon="git"
         title={tr('还没有代码', 'No code yet')}
-        desc={tr('环境搭建完成后，实验代码会显示在这里。', 'Experiment code appears here once setup finishes.')}
+        desc={tr('环境搭好后，实验代码会出现在这里。', 'The experiment’s code appears here once setup is done.')}
       />
     );
   }
   const live = listing.data?.source === 'ssh';
+  const sorted = [...files].sort((x, y) => x.path.localeCompare(y.path));
   return (
-    <div className="fadeup">
-      {/* 顶栏：来源徽标 + workdir + 刷新 */}
-      <div className="row gap8" style={{ alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' }}>
-        <span
-          className="pill sm"
-          style={
-            live
-              ? { background: 'var(--accent-soft)', color: 'var(--accent-text)' }
-              : { background: 'var(--surface-3)', color: 'var(--text-2)' }
-          }
-        >
-          <Icon name={live ? 'play' : 'clock'} size={11} />
-          {live ? tr('实时', 'Live') : tr('已保存', 'Saved copy')}
+    <div className="fadeup code-tab" data-testid="exp-code">
+      {/* 一行：代码从哪来 + 下载全部 / 刷新 */}
+      <div className="code-head">
+        <span className="code-source" title={listing.data?.workdir ?? undefined}>
+          {live ? tr('服务器上的实时代码', 'Live from the server') : tr('保存的副本', 'Saved copy')}
+          {listing.data?.workdir && <span className="code-workdir"> · {listing.data.workdir}</span>}
         </span>
-        {listing.data?.workdir && (
-          <span className="mono muted" style={{ fontSize: 11, wordBreak: 'break-all' }}>{listing.data.workdir}</span>
-        )}
-        <button
-          className="btn btn-soft sm"
-          disabled={zipping}
-          onClick={() => void downloadZip()}
-          style={{ marginLeft: 'auto' }}
-        >
-          <Icon name="download" size={12} /> {zipping ? tr('打包中…', 'Zipping…') : tr('打包下载', 'Download zip')}
+        <button className="btn btn-plain xs" disabled={zipping} onClick={() => void downloadZip()}>
+          <Icon name="download" size={12} />
+          {zipping ? tr('打包中…', 'Zipping…') : tr('下载全部', 'Download all')}
         </button>
         <button
-          className="btn btn-soft sm"
+          className="btn btn-plain xs"
+          title={tr('重新读取', 'Reload')}
           onClick={() => { void listing.refetch(); void file.refetch(); }}
         >
-          <Icon name="refresh" size={12} /> {tr('刷新', 'Refresh')}
+          <Icon name="refresh" size={12} />
+          {tr('刷新', 'Refresh')}
         </button>
       </div>
 
-      {/* VS Code 式布局：左树右编辑器 */}
-      {/* 手机上放不下「文件树 + 编辑器」，整体横向平移而不撑破外壳 */}
-      <div className="workbench-panx">
-        <div
-          className="card workbench-panx-inner"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: `${treeW}px 5px 1fr`,
-            overflow: 'hidden',
-            height: 'calc(100vh - 290px)',
-            minHeight: 420,
-          }}
-        >
-          <div style={{ borderRight: '0.5px solid var(--border)', overflowY: 'auto', padding: '6px 0', background: 'var(--surface-2)' }}>
-            <TreeLevel
-              dir={tree}
-              depth={0}
-              selected={selected}
-              collapsed={collapsed}
-              onToggle={(p) =>
-                setCollapsed((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(p)) next.delete(p);
-                  else next.add(p);
-                  return next;
-                })
-              }
-              onSelect={setSelected}
-            />
-          </div>
-          {/* 拖拽分隔条：调整文件树宽度 */}
-          <div
-            onMouseDown={onDividerDown}
-            title={tr('拖拽调整宽度', 'Drag to resize')}
-            style={{ cursor: 'col-resize', background: 'var(--border)', width: 5, opacity: 0.6 }}
+      {/* 窄屏：文件换成一个下拉 */}
+      <select
+        className="input code-pick"
+        value={selected ?? ''}
+        onChange={(e) => setSelected(e.target.value)}
+        aria-label={tr('选择文件', 'Choose a file')}
+      >
+        {sorted.map((f) => (
+          <option key={f.path} value={f.path}>
+            {f.path} · {fmtBytes(f.size)}
+          </option>
+        ))}
+      </select>
+
+      <div className="code-shell" style={{ ['--code-tree-w' as string]: `${treeW}px` }}>
+        <nav className="code-tree" aria-label={tr('文件', 'Files')}>
+          <TreeLevel
+            dir={tree}
+            depth={0}
+            selected={selected}
+            collapsed={collapsed}
+            onToggle={(p) =>
+              setCollapsed((prev) => {
+                const next = new Set(prev);
+                if (next.has(p)) next.delete(p);
+                else next.add(p);
+                return next;
+              })
+            }
+            onSelect={setSelected}
           />
-          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-            {/* 当前文件“标签页” */}
-            <div
-              className="row gap6"
-              style={{
-                padding: '7px 14px',
-                borderBottom: '0.5px solid var(--border)',
-                alignItems: 'center',
-                background: 'var(--surface-2)',
-                flexShrink: 0,
-              }}
-            >
-              <Icon name="file" size={12} style={{ color: 'var(--accent)' }} />
-              <span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>{selected ?? ''}</span>
-              {file.data?.truncated && (
-                <span className="pill sm" style={{ background: 'var(--surface-3)', color: 'var(--text-3)', marginLeft: 8 }}>
-                  {tr('只显示前 200 KB', 'First 200 KB only')}
-                </span>
-              )}
-              {selected && (
-                <button
-                  className="icon-btn"
-                  style={{ width: 24, height: 24, marginLeft: 'auto' }}
-                  title={tr('下载此文件', 'Download this file')}
-                  onClick={() => void downloadFile(selected)}
-                >
-                  <Icon name="download" size={12} />
-                </button>
-              )}
-            </div>
-            <div style={{ flex: 1, minHeight: 0 }}>
-              {file.isLoading ? (
-                <div className="muted" style={{ padding: 24 }}>{tr('加载中…', 'Loading…')}</div>
-              ) : file.data ? (
-                file.data.binary ? (
-                  <div className="muted" style={{ padding: 24, fontSize: 13 }}>
-                    {tr('二进制文件，不支持预览', 'Binary file, preview unavailable')} · {fmtBytes(file.data.size)}
-                  </div>
-                ) : (
-                  <CodeViewer content={file.data.content} path={file.data.path} />
-                )
+        </nav>
+        {/* 拖动调整文件列表宽度 */}
+        <div className="code-divider" onMouseDown={onDividerDown} title={tr('拖动调整宽度', 'Drag to resize')} />
+        <div className="code-pane">
+          <div className="code-file-bar">
+            <span className="code-file-path" title={selected ?? undefined}>{selected ?? ''}</span>
+            {file.data?.truncated && !file.data.binary && (
+              <span className="code-note">{tr('只显示前 200 KB', 'First 200 KB only')}</span>
+            )}
+            {selected && (
+              <button
+                className="btn btn-plain xs"
+                title={tr('下载这个文件', 'Download this file')}
+                onClick={() => void downloadFile(selected)}
+              >
+                <Icon name="download" size={12} />
+                {tr('下载', 'Download')}
+              </button>
+            )}
+          </div>
+          <div className="code-body">
+            {file.isLoading ? (
+              <LoadingState rows={6} />
+            ) : file.isError ? (
+              <p className="code-msg">{tr('没能读到这个文件。', 'Couldn’t read this file.')}</p>
+            ) : file.data ? (
+              file.data.binary ? (
+                <p className="code-msg">
+                  {tr(
+                    `这是二进制文件（${fmtBytes(sorted.find((f) => f.path === selected)?.size ?? file.data.size)}），不能在这里预览。`,
+                    `This is a binary file (${fmtBytes(sorted.find((f) => f.path === selected)?.size ?? file.data.size)}) and can’t be previewed here.`,
+                  )}
+                </p>
               ) : (
-                <div className="muted" style={{ padding: 24 }}>{tr('选择左侧文件查看内容', 'Select a file to view')}</div>
-              )}
-            </div>
+                <CodeViewer content={file.data.content} path={file.data.path} />
+              )
+            ) : (
+              <p className="code-msg">{tr('选一个文件看内容', 'Pick a file to view it')}</p>
+            )}
           </div>
         </div>
       </div>
