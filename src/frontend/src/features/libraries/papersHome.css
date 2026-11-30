@@ -58,3 +58,16 @@
 /* 「收藏」「最近读过」标题：进我的文献库对应页签的链接，平时看起来就是标题 */
 .ph-mine-link { color: inherit; text-decoration: none; }
 .ph-mine-link:hover { color: var(--accent-text); text-decoration: underline; }
+
+/* 多选删除：行首勾选框，贴底一条操作栏 */
+.ph-lib-check { flex-shrink: 0; padding-left: 14px; display: flex; align-items: center; }
+.ph-lib-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.ph-lib-check + .ph-lib-main { padding-left: 10px; }
+.ph-lib.is-checked { background: var(--accent-soft-row); }
+.ph-select-bar {
+  position: sticky; bottom: 12px; z-index: 3; margin-top: var(--sp-4);
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+  padding: 10px 12px 10px 16px; border: 0.5px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); box-shadow: var(--shadow-pop); font-size: var(--fs-body); color: var(--text-2);
+}
+.ph-select-bar > span { flex: 1; min-width: 0; }

@@ -205,21 +205,33 @@ function fmtDay(iso: string | null | undefined): string {
   return tr(`${d.getMonth() + 1} 月 ${d.getDate()} 日更新`, `updated ${d.toLocaleDateString('en', { month: 'short', day: 'numeric' })}`);
 }
 
-/** 一个文献库一行：名称；课题 · 篇数 · 更新时间；右边更多菜单（删除）。 */
+/** 一个文献库一行：名称；课题 · 篇数 · 更新时间；右边更多菜单（删除）。
+    多选时行首是勾选框，点行就是勾选，右边的链接和菜单收起来。 */
 function LibraryRow({
   lib,
   topic,
   onOpen,
   onDelete,
+  selecting,
+  checked,
+  onToggle,
 }: {
   lib: DirectionLibrarySummary;
   topic: { name: string; href: string } | null;
   onOpen: () => void;
   onDelete: () => void;
+  selecting: boolean;
+  checked: boolean;
+  onToggle: () => void;
 }) {
   return (
-    <div className="ph-lib" data-testid="home-library">
-      <button type="button" className="ph-lib-main" onClick={onOpen}>
+    <div className={'ph-lib' + (checked ? ' is-checked' : '')} data-testid="home-library">
+      {selecting && (
+        <span className="ph-lib-check">
+          <input type="checkbox" checked={checked} onChange={onToggle} aria-label={tr(`选择「${lib.name}」`, `Select “${lib.name}”`)} />
+        </span>
+      )}
+      <button type="button" className="ph-lib-main" onClick={selecting ? onToggle : onOpen}>
         <span className="ph-lib-name" title={lib.name}>
           {lib.name}
         </span>
@@ -233,24 +245,26 @@ function LibraryRow({
             .join(' · ')}
         </span>
       </button>
-      {topic && topic.name !== lib.name && (
+      {!selecting && topic && topic.name !== lib.name && (
         <Link className="ph-lib-topic" to={topic.href} title={topic.name}>
           {tr('课题', 'Topic')}「{topic.name}」
         </Link>
       )}
-      {topic && topic.name === lib.name && (
+      {!selecting && topic && topic.name === lib.name && (
         <Link className="ph-lib-topic" to={topic.href}>
           {tr('打开课题', 'Open topic')}
         </Link>
       )}
-      <DotsMenu
-        plain
-        label={tr('这个文献库的更多操作', 'More for this library')}
-        items={[
-          { key: 'open', label: tr('打开', 'Open'), icon: 'book', onSelect: onOpen },
-          { key: 'del', label: tr('删除文献库', 'Delete library'), icon: 'trash', danger: true, separated: true, onSelect: onDelete },
-        ]}
-      />
+      {!selecting && (
+        <DotsMenu
+          plain
+          label={tr('这个文献库的更多操作', 'More for this library')}
+          items={[
+            { key: 'open', label: tr('打开', 'Open'), icon: 'book', onSelect: onOpen },
+            { key: 'del', label: tr('删除文献库', 'Delete library'), icon: 'trash', danger: true, separated: true, onSelect: onDelete },
+          ]}
+        />
+      )}
     </div>
   );
 }
@@ -305,6 +319,10 @@ export function LibrariesPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<DirectionLibrarySummary | null>(null);
+  // 多选删除：一次删几个文献库（逐个调删除接口；属于课题的直接带 force，确认框里已经说过后果）
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [bulkConfirm, setBulkConfirm] = useState(false);
   const libraries = useMemo(
     () => [...(data ?? [])].sort((a, b) => (b.last_synced_at ?? b.updated_at).localeCompare(a.last_synced_at ?? a.updated_at)),
     [data],
@@ -334,9 +352,44 @@ export function LibrariesPage() {
     },
   });
 
-  const section = (title: string, list: DirectionLibrarySummary[], testId: string, empty?: ReactNode) => (
+  const pickedLibs = libraries.filter((l) => picked.has(l.id));
+  const pickedPapers = pickedLibs.reduce((n, l) => n + (l.paper_count ?? 0), 0);
+  const pickedWithTopic = pickedLibs.filter((l) => topicOf(l)).length;
+  const stopSelecting = () => {
+    setSelecting(false);
+    setPicked(new Set());
+  };
+  const bulkDelete = useMutation({
+    mutationFn: async (libs: DirectionLibrarySummary[]) => {
+      const failed: string[] = [];
+      for (const lib of libs) {
+        try {
+          await api.deleteLibrary(lib.id, !!topicOf(lib));
+        } catch {
+          failed.push(lib.name);
+        }
+      }
+      return { done: libs.length - failed.length, failed };
+    },
+    onSuccess: ({ done, failed }) => {
+      void queryClient.invalidateQueries({ queryKey: ['libraries'] });
+      if (done) toast(tr(`已删除 ${done} 个文献库`, `Deleted ${done} ${done === 1 ? 'library' : 'libraries'}`), 'ok');
+      if (failed.length) toast(tr(`没能删除：${failed.join('、')}`, `Couldn’t delete: ${failed.join(', ')}`), 'error');
+      stopSelecting();
+    },
+  });
+
+  const section = (title: string, list: DirectionLibrarySummary[], testId: string, empty?: ReactNode, first?: boolean) => (
     <section className="ph-section" data-testid={testId}>
-      <h2 className="ph-h">{title}</h2>
+      <div className="ph-h-row">
+        <h2 className="ph-h">{title}</h2>
+        {first && libraries.length > 1 && !selecting && (
+          <button type="button" className="btn btn-plain xs" onClick={() => setSelecting(true)} data-testid="home-select">
+            <Icon name="check" size={12} />
+            {tr('多选', 'Select')}
+          </button>
+        )}
+      </div>
       {list.length === 0 ? (
         empty
       ) : (
@@ -348,6 +401,16 @@ export function LibrariesPage() {
               topic={topicOf(lib)}
               onOpen={() => navigate(libraryPath(lib.id))}
               onDelete={() => setPendingDelete(lib)}
+              selecting={selecting}
+              checked={picked.has(lib.id)}
+              onToggle={() =>
+                setPicked((old) => {
+                  const next = new Set(old);
+                  if (next.has(lib.id)) next.delete(lib.id);
+                  else next.add(lib.id);
+                  return next;
+                })
+              }
             />
           ))}
         </div>
@@ -387,8 +450,9 @@ export function LibrariesPage() {
               {tr('开始一次研究时，会为课题建一个文献库。', 'Starting a research builds a library for its topic.')}{' '}
               <Link to="/research">{tr('开始研究', 'Start a research')}</Link>
             </p>,
+            true,
           )}
-          {others.length > 0 && section(tr('其他文献库', 'Other libraries'), others, 'home-other-libraries')}
+          {others.length > 0 && section(tr('其他文献库', 'Other libraries'), others, 'home-other-libraries', undefined, withTopic.length === 0)}
         </>
       )}
 
@@ -405,6 +469,55 @@ export function LibrariesPage() {
           <MinePreview tab="history" title={tr('最近读过', 'Recently read')} empty={tr('还没有读过的论文。', 'No papers read yet.')} />
         </div>
       </section>
+
+      {selecting && (
+        <div className="ph-select-bar" role="region" aria-label={tr('多选', 'Selection')} data-testid="home-select-bar">
+          <span>
+            {picked.size === 0
+              ? tr('勾选要删除的文献库', 'Tick the libraries to delete')
+              : pickedPapers > 0
+                ? tr(`已选 ${picked.size} 个文献库，共 ${pickedPapers} 篇论文`, `${picked.size} selected, ${pickedPapers} papers`)
+                : tr(`已选 ${picked.size} 个文献库`, `${picked.size} selected`)}
+          </span>
+          <button
+            type="button"
+            className="btn btn-danger-soft sm"
+            disabled={picked.size === 0 || bulkDelete.isPending}
+            onClick={() => setBulkConfirm(true)}
+          >
+            {bulkDelete.isPending ? tr('删除中…', 'Deleting…') : tr('删除…', 'Delete…')}
+          </button>
+          <button type="button" className="btn btn-plain sm" onClick={stopSelecting}>
+            {tr('取消', 'Cancel')}
+          </button>
+        </div>
+      )}
+      <ConfirmModal
+        open={bulkConfirm}
+        onClose={() => setBulkConfirm(false)}
+        title={tr(`删除 ${picked.size} 个文献库？`, `Delete ${picked.size} ${picked.size === 1 ? 'library' : 'libraries'}?`)}
+        message={
+          (pickedPapers > 0
+            ? tr(
+                `它们收录的 ${pickedPapers} 篇论文会一起删除，无法恢复。`,
+                `The ${pickedPapers} papers they hold are deleted with them. This can’t be undone.`,
+              )
+            : tr('它们还没有收录论文，删除后无法恢复。', 'They hold no papers yet. This can’t be undone.')) +
+          (pickedWithTopic
+            ? tr(
+                `其中 ${pickedWithTopic} 个属于课题，课题还在，只是不再有文献库。`,
+                ` ${pickedWithTopic} of them belong to a topic; the topic stays without its library.`,
+              )
+            : '')
+        }
+        confirmText={tr(`删除 ${picked.size} 个`, `Delete ${picked.size}`)}
+        danger
+        busy={bulkDelete.isPending}
+        onConfirm={() => {
+          setBulkConfirm(false);
+          bulkDelete.mutate(pickedLibs);
+        }}
+      />
 
       <NewLibraryModal open={createOpen} onClose={() => setCreateOpen(false)} />
       <AddPapersEntry open={addOpen} onClose={() => setAddOpen(false)} libraries={libraries} />

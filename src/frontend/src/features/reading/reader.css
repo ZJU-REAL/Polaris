@@ -6,3 +6,20 @@
   .reader-split > .reader-drag { display: none; }
   .reader-split > .reader-side { width: 100% !important; max-width: none !important; }
 }
+
+/* —— 阅读页顶栏：一行不换行；标题让位，按钮不挤 —— */
+.rd-head { display: flex; align-items: center; gap: var(--sp-3); flex-shrink: 0; margin-bottom: 12px; min-width: 0; }
+.rd-back { flex-shrink: 0; }
+.rd-title-wrap { flex: 1; min-width: 0; }
+.rd-title { font-size: var(--fs-title); font-weight: 600; letter-spacing: -0.01em; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rd-kicker { margin-top: 1px; font-size: var(--fs-sm); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rd-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.rd-state-tabs { display: inline-flex; gap: 2px; margin: 0 var(--sp-2); }
+.rd-state-select { display: none; margin: 0 var(--sp-1); max-width: none; }
+@container mainarea (max-width: 900px) {
+  .rd-head { gap: var(--sp-2); }
+  .rd-back-label { display: none; }
+  .rd-back { padding: 0 6px; }
+  .rd-state-tabs { display: none; }
+  .rd-state-select { display: inline-block; }
+}

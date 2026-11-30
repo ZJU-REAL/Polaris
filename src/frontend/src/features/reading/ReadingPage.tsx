@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Icon } from '../../components/ui/Icon';
-import { Segmented } from '../../components/ui/Segmented';
+import '../shared/papers.css';
 import './reader.css';
 import { quoteProbe } from './evidenceText';
 import { EmptyState } from '../../components/ui/EmptyState';
@@ -352,82 +352,105 @@ export function ReadingPage() {
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', padding: '14px 18px 16px' }}>
-      {/* —— 顶栏 —— */}
-      <div className="row gap12 wrap" style={{ flexShrink: 0, marginBottom: 12, rowGap: 8 }}>
+      {/* —— 顶栏：一行。返回 · 标题（截断）· 收进相关研究 / 收藏 / 星标 · 阅读状态 · 侧栏
+          窄屏（主区 ≤ 900px）返回只留箭头，阅读状态换成一个小下拉，整行不换行 —— */}
+      <div className="rd-head" data-testid="reader-head">
         <button
-          className="btn btn-ghost sm"
+          className="btn btn-plain sm rd-back"
+          title={from ? readerBackLabel(from.kind) : tr('回文献库', 'Back to library')}
           onClick={() => navigate(from ? from.href : libHref(`?paper=${paper.id}`))}
         >
           <Icon name="chevron" size={13} style={{ transform: 'rotate(180deg)' }} />
-          {from ? readerBackLabel(from.kind) : tr('回文献库', 'Back to library')}
+          <span className="rd-back-label">{from ? readerBackLabel(from.kind) : tr('回文献库', 'Back to library')}</span>
         </button>
-        {/* 标题至少留 200px：窄屏时右侧按钮换到下一行，而不是把标题挤没 */}
-        <div style={{ flex: 1, minWidth: 200 }}>
-          <div
-            title={paper.title}
-            style={{
-              fontSize: 15,
-              fontWeight: 600,
-              letterSpacing: '-0.01em',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
+        <div className="rd-title-wrap">
+          <div className="rd-title" title={paper.title}>
             {paper.title}
           </div>
-          <div className="mono" style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 1 }}>
-            {paper.arxiv_id ?? paper.venue ?? tr('论文', 'Paper')}
+          <div className="rd-kicker">
+            {[paper.year, paper.arxiv_id ? `arXiv ${paper.arxiv_id}` : paper.venue].filter(Boolean).join(' · ') || tr('论文', 'Paper')}
           </div>
         </div>
-        <button
-          className="icon-btn"
-          title={
-            shelved
-              ? tr('从相关研究移除', 'Remove from related work')
-              : tr('加入相关研究', 'Add to related work')
-          }
-          disabled={shelfMutation.isPending || shelfIdsQuery.isLoading}
-          onClick={() => shelfMutation.mutate()}
-          style={{ color: shelved ? 'var(--accent)' : 'var(--text-3)' }}
-        >
-          <Icon name="pin" size={17} />
-        </button>
-        <button
-          className="icon-btn"
-          title={
-            libSaved
-              ? tr('取消收藏（移入回收站）', 'Unsave (moves to trash)')
-              : tr('收藏到我的文献库', 'Save to My library')
-          }
-          disabled={libSaveMutation.isPending || libStateQuery.isLoading}
-          onClick={() => libSaveMutation.mutate()}
-          style={{ color: libSaved ? 'var(--accent)' : 'var(--text-3)' }}
-        >
-          <Icon name={libSaved ? 'bookmarkFill' : 'bookmark'} size={17} />
-        </button>
-        <button
-          className="icon-btn"
-          title={starred ? tr('取消星标', 'Unstar') : tr('加星标', 'Star')}
-          disabled={metaMutation.isPending}
-          onClick={() => metaMutation.mutate({ starred: !starred })}
-          style={{ color: starred ? 'var(--warn-tx)' : 'var(--text-3)' }}
-        >
-          <Icon name={starred ? 'starFill' : 'star'} size={17} />
-        </button>
-        <Segmented<ReadingStatus>
-          options={READING_STATUS.map((m) => ({ v: m.v, label: tr(m.label, m.en) }))}
-          value={readingStatus}
-          onChange={(v) => metaMutation.mutate({ reading_status: v })}
-        />
-        <button
-          className="icon-btn"
-          title={rightCollapsed ? tr('展开侧栏', 'Expand panel') : tr('收起侧栏', 'Collapse panel')}
-          onClick={() => setRightCollapsed((c) => !c)}
-          style={{ color: rightCollapsed ? 'var(--text-3)' : 'var(--accent)' }}
-        >
-          <Icon name="sidebar" size={17} />
-        </button>
+        <div className="rd-actions">
+          <button
+            className="icon-btn"
+            title={
+              shelved
+                ? tr('从相关研究移除', 'Remove from related work')
+                : tr('加入相关研究', 'Add to related work')
+            }
+            aria-pressed={shelved}
+            disabled={shelfMutation.isPending || shelfIdsQuery.isLoading}
+            onClick={() => shelfMutation.mutate()}
+            style={{ color: shelved ? 'var(--accent)' : 'var(--text-3)' }}
+          >
+            <Icon name="pin" size={16} />
+          </button>
+          <button
+            className="icon-btn"
+            title={
+              libSaved
+                ? tr('取消收藏（移入回收站）', 'Unsave (moves to trash)')
+                : tr('收藏到我的文献库', 'Save to My library')
+            }
+            aria-pressed={libSaved}
+            disabled={libSaveMutation.isPending || libStateQuery.isLoading}
+            onClick={() => libSaveMutation.mutate()}
+            style={{ color: libSaved ? 'var(--accent)' : 'var(--text-3)' }}
+          >
+            <Icon name={libSaved ? 'bookmarkFill' : 'bookmark'} size={16} />
+          </button>
+          <button
+            className="icon-btn"
+            title={starred ? tr('取消星标', 'Unstar') : tr('加星标', 'Star')}
+            aria-pressed={starred}
+            disabled={metaMutation.isPending}
+            onClick={() => metaMutation.mutate({ starred: !starred })}
+            style={{ color: starred ? 'var(--warn-tx)' : 'var(--text-3)' }}
+            data-testid="reader-star"
+          >
+            <Icon name={starred ? 'starFill' : 'star'} size={16} />
+          </button>
+          {/* 阅读状态：宽时三个安静的选项，窄时一个下拉（同一份状态） */}
+          <div className="rd-state-tabs" role="radiogroup" aria-label={tr('阅读状态', 'Reading status')}>
+            {READING_STATUS.map((m) => (
+              <button
+                key={m.v}
+                type="button"
+                role="radio"
+                aria-checked={readingStatus === m.v}
+                className={'pl-qtab' + (readingStatus === m.v ? ' is-on' : '')}
+                disabled={metaMutation.isPending}
+                onClick={() => metaMutation.mutate({ reading_status: m.v })}
+              >
+                {tr(m.label, m.en)}
+              </button>
+            ))}
+          </div>
+          <select
+            className="pl-sort rd-state-select"
+            aria-label={tr('阅读状态', 'Reading status')}
+            value={readingStatus}
+            disabled={metaMutation.isPending}
+            onChange={(e) => metaMutation.mutate({ reading_status: e.target.value as ReadingStatus })}
+            data-testid="reader-state-select"
+          >
+            {READING_STATUS.map((m) => (
+              <option key={m.v} value={m.v}>
+                {tr(m.label, m.en)}
+              </option>
+            ))}
+          </select>
+          <button
+            className="icon-btn"
+            title={rightCollapsed ? tr('展开侧栏', 'Expand panel') : tr('收起侧栏', 'Collapse panel')}
+            aria-pressed={!rightCollapsed}
+            onClick={() => setRightCollapsed((c) => !c)}
+            style={{ color: rightCollapsed ? 'var(--text-3)' : 'var(--accent)' }}
+          >
+            <Icon name="sidebar" size={16} />
+          </button>
+        </div>
       </div>
 
       {evidenceTemporarilyUnavailable && (
