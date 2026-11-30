@@ -238,28 +238,99 @@ def _merge_pair(left: Mapping[str, Any], right: Mapping[str, Any]) -> dict[str, 
     return merged
 
 
-def merge_candidates(candidates: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """合并跨来源重复项，保留更丰富的元数据和全部来源证据。"""
+_ARXIV_DOI_RE = re.compile(r"^10\.48550/arxiv\.(.+)$")
+_ARXIV_VERSION_RE = re.compile(r"v\d+$")
+_TITLE_WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
+#: 标题短于这么多个字符就不拿「标题 + 年份」认同一篇：「Introduction」「Editorial」这种
+#: 标题在同一年里有成百上千篇，靠它合并会把不相干的论文并成一条。
+_TITLE_KEY_MIN_CHARS = 20
 
-    merged: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
+
+def _arxiv_key(value: Any) -> str:
+    text = _normalized_identifier(value).removeprefix("arxiv:")
+    return _ARXIV_VERSION_RE.sub("", text)
+
+
+def _title_key(candidate: Mapping[str, Any]) -> str | None:
+    year = _year(candidate)
+    if year is None:
+        return None
+    words = _TITLE_WORD_RE.findall(_normalized_text(candidate.get("title")))
+    title = " ".join(words)
+    if len(title) < _TITLE_KEY_MIN_CHARS:
+        return None
+    return f"title:{title}|{year}"
+
+
+def candidate_aliases(candidate: Mapping[str, Any]) -> set[str]:
+    """一条候选的全部「同一篇」线索：每个外部标识各一条，外加规整后的标题 + 年份。
+
+    :func:`candidate_identity` 只取第一个标识，同一篇论文从两处来时常常对不上：
+    OpenAlex 会把会议版（ACL DOI）和 arXiv 版（10.48550/arxiv.… DOI）当两条记录返回，
+    两条的 DOI 不同，却是同一个标题、同一年、arXiv 编号也能从 DOI 里读出来。
+    """
+    aliases: set[str] = set()
+    for name in ("doi", "DOI"):
+        doi = _normalized_identifier(candidate.get(name), doi=True)
+        if doi:
+            aliases.add(f"doi:{doi}")
+            arxiv_doi = _ARXIV_DOI_RE.match(doi)
+            if arxiv_doi:
+                aliases.add(f"arxiv:{_arxiv_key(arxiv_doi.group(1))}")
+    for name in ("arxiv_id", "arxivId"):
+        arxiv = _arxiv_key(candidate.get(name))
+        if arxiv:
+            aliases.add(f"arxiv:{arxiv}")
+    for prefix, names in (("pmid", ("pmid", "PMID")), ("s2", ("semantic_scholar_id", "paperId"))):
+        for name in names:
+            value = _normalized_identifier(candidate.get(name))
+            if value:
+                aliases.add(f"{prefix}:{value}")
+    title = _title_key(candidate)
+    if title:
+        aliases.add(title)
+    return aliases
+
+
+def merge_candidates(candidates: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """合并重复项（跨来源，也包括同一来源返回两次的），保留更丰富的元数据和全部来源证据。
+
+    两条只要共享任一条线索（DOI、arXiv 编号——含 arXiv DOI 里的编号——PMID、S2 id、
+    规整后的标题 + 年份）就算同一篇；线索可以传递（A 与 B 同 DOI、B 与 C 同标题 →
+    三条并成一条）。输出顺序按每组第一次出现的位置。
+    """
+
+    groups: list[dict[str, Any] | None] = []
+    group_of: dict[str, int] = {}
     for candidate in candidates:
-        identity = candidate_identity(candidate)
-        if identity not in merged:
-            merged[identity] = dict(candidate)
-            merged[identity]["sources"] = sorted(
-                source.lower()
-                for source in _unique_terms(
-                    [
-                        *[str(v) for v in candidate.get("sources") or []],
-                        str(candidate.get("source") or ""),
-                    ]
-                )
+        item = dict(candidate)
+        item["sources"] = sorted(
+            source.lower()
+            for source in _unique_terms(
+                [
+                    *[str(v) for v in candidate.get("sources") or []],
+                    str(candidate.get("source") or ""),
+                ]
             )
-            order.append(identity)
+        )
+        aliases = candidate_aliases(candidate) or {candidate_identity(candidate)}
+        matched = sorted({group_of[alias] for alias in aliases if alias in group_of})
+        if not matched:
+            target = len(groups)
+            groups.append(item)
         else:
-            merged[identity] = _merge_pair(merged[identity], candidate)
-    return [merged[identity] for identity in order]
+            target = matched[0]
+            merged = _merge_pair(groups[target], item)
+            for other in matched[1:]:
+                merged = _merge_pair(merged, groups[other])
+                groups[other] = None
+                for alias, index in list(group_of.items()):
+                    if index == other:
+                        group_of[alias] = target
+            groups[target] = merged
+        for alias in aliases | candidate_aliases(groups[target]):
+            group_of[alias] = target
+    return [group for group in groups if group is not None]
 
 
 def _tokens(value: Any) -> set[str]:
