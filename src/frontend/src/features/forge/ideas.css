@@ -269,3 +269,6 @@ a.idea-ev-paper:hover { text-decoration: underline; text-underline-offset: 2px; 
   .idea-scores { grid-template-columns: 72px 44px minmax(0, 1fr); }
   .idea-match-when { display: none; }
 }
+
+/* 研究目标下的两个展开（范围与标准 / 快速验证实验）：同一行，留出间隔 */
+.idea-goal-more { display: flex; flex-wrap: wrap; gap: 4px var(--sp-5); }

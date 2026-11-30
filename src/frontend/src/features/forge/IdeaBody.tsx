@@ -26,28 +26,31 @@ export function Collapsible({
   open,
   onToggle,
   moreLabel,
+  collapsedPx = COLLAPSED_PX,
 }: {
   children: ReactNode;
   open: boolean;
   onToggle: () => void;
   moreLabel?: string;
+  /** 收起时留多高（研究方案的小节留得更少：先看到每节讲什么，再决定读哪节） */
+  collapsedPx?: number;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [tall, setTall] = useState(false);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => setTall(el.scrollHeight > COLLAPSED_PX * 1.5);
+    const measure = () => setTall(el.scrollHeight > collapsedPx * 1.5);
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [collapsedPx]);
   const clamped = tall && !open;
   return (
     <div className="idea-fold" data-fold={tall ? (open ? 'open' : 'closed') : 'short'}>
-      <div ref={ref} className={'idea-fold-body' + (clamped ? ' is-clamped' : '')} style={clamped ? { maxHeight: COLLAPSED_PX } : undefined}>
+      <div ref={ref} className={'idea-fold-body' + (clamped ? ' is-clamped' : '')} style={clamped ? { maxHeight: collapsedPx } : undefined}>
         {children}
       </div>
       {tall && (
@@ -74,10 +77,12 @@ export function PlanSections({
   sections,
   renderPaperRef,
   anchorPrefix,
+  collapsedPx,
 }: {
   sections: BodySection[];
   renderPaperRef?: PaperRefRenderer;
   anchorPrefix: string;
+  collapsedPx?: number;
 }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const allOpen = sections.length > 0 && sections.every((s) => open.has(s.id));
@@ -110,7 +115,8 @@ export function PlanSections({
           {s.title && <h3 className="idea-sub-title">{s.title}</h3>}
           <Collapsible
             open={open.has(s.id)}
-            moreLabel={tr(`展开全文（约 ${s.chars} 字）`, 'Show all')}
+            collapsedPx={collapsedPx}
+            moreLabel={tr(`展开这一节（约 ${s.chars} 字）`, 'Read this section')}
             onToggle={() =>
               setOpen((prev) => {
                 const next = new Set(prev);

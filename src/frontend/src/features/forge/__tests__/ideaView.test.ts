@@ -4,6 +4,7 @@ import { comparePlan } from '../CompareModal';
 import { matchInfo } from '../IdeaComparisons';
 import {
   evidenceCountsOf,
+  evidenceRole,
   groupEvidence,
   localizeHeadings,
   originKind,
@@ -53,6 +54,22 @@ describe('evidence', () => {
     expect(groupEvidence(idea.evidence).support.map((e) => e.paper_id)).toEqual(['p1', 'p3']);
     expect(groupEvidence(idea.evidence).refute.map((e) => e.paper_id)).toEqual(['p2']);
     expect(evidenceCountsOf(idea)).toEqual({ support: 2, refute: 1, unsupported: 1 });
+  });
+
+  it('reads the role prefixes a proposal writes and takes them out of the sentence', () => {
+    const w = (why: string) => ({ paper_id: 'p', title: 't', url: null, why, source: 'library' as const });
+    // 真实研究方案里的写法
+    expect(evidenceRole(w('支撑：REALM 的检索器梯度分析给出依据'))).toEqual({ role: 'support', text: 'REALM 的检索器梯度分析给出依据' });
+    expect(evidenceRole(w('支撑/对比：Atlas 给出索引刷新开销'))).toEqual({ role: 'support', text: 'Atlas 给出索引刷新开销' });
+    expect(evidenceRole(w('支撑/空白：BGM 提出冻结检索器'))).toEqual({ role: 'support', text: 'BGM 提出冻结检索器' });
+    expect(evidenceRole(w('对比：EMDR2 将检索文档作为隐变量'))).toEqual({ role: 'contrast', text: 'EMDR2 将检索文档作为隐变量' });
+    expect(evidenceRole(w('Contrast: joint training baseline')).role).toBe('contrast');
+    expect(evidenceRole(w('反驳：结论相反')).role).toBe('refute');
+    // 没有前缀、或者冒号前不是角色词：原样，算支持
+    expect(evidenceRole(w('ARF-RAG 用 PPO 优化检索'))).toEqual({ role: 'support', text: 'ARF-RAG 用 PPO 优化检索' });
+    expect(evidenceRole(w('定理：r(z) 的推导'))).toEqual({ role: 'support', text: '定理：r(z) 的推导' });
+    const g = groupEvidence([w('支撑：a'), w('对比：b'), { ...w('支撑：c'), stance: 'refute' }]);
+    expect([g.support.map((e) => e.why), g.contrast.map((e) => e.why), g.refute.map((e) => e.why)]).toEqual([['a'], ['b'], ['c']]);
   });
 
   it('survives missing evidence', () => {

@@ -145,13 +145,38 @@ export function unsupportedOf(idea: Pick<IdeaRead, 'origin'>): string[] {
   return Array.isArray(list) ? list.filter((s): s is string => typeof s === 'string' && s.trim() !== '') : [];
 }
 
-/** 依据按立场分组：支持 / 反对。没写立场的算支持（它是作为依据被引的）。 */
-export function groupEvidence(evidence: IdeaEvidence[] | null | undefined): { support: IdeaEvidence[]; refute: IdeaEvidence[] } {
+export type EvidenceRole = 'support' | 'refute' | 'contrast';
+
+// 写研究方案时，模型在每条依据前写一个角色：「支撑：」「对比：」「支撑/对比：」「支撑/空白：」。
+// 这是给人读的分组，不该留在句子里。第一个词定组；读不出的按「支持」算（它是作为依据被引的）。
+const ROLE_WORD = '支撑|支持|对比|对照|反驳|反对|空白|背景|support(?:s|ing)?|contrast|comparison|refute[sd]?|against|gap|background';
+const ROLE_PREFIX = new RegExp(`^\\s*(${ROLE_WORD})(?:\\s*[/／、]\\s*(?:${ROLE_WORD}))*\\s*[:：]\\s*`, 'i');
+
+/** 一条依据的角色和去掉角色前缀后的句子。 */
+export function evidenceRole(e: Pick<IdeaEvidence, 'why' | 'stance'>): { role: EvidenceRole; text: string } {
+  const why = e.why ?? '';
+  const m = why.match(ROLE_PREFIX);
+  const text = m ? why.slice(m[0].length) : why;
+  if (e.stance === 'refute') return { role: 'refute', text };
+  const word = (m?.[1] ?? '').toLowerCase();
+  if (/^(反驳|反对|refute|against)/.test(word)) return { role: 'refute', text };
+  if (/^(对比|对照|空白|背景|contrast|comparison|gap|background)/.test(word)) return { role: 'contrast', text };
+  return { role: 'support', text };
+}
+
+/** 依据按角色分组：支持 / 反对 / 用来对照；句子里的角色前缀去掉。没写立场的算支持。 */
+export function groupEvidence(evidence: IdeaEvidence[] | null | undefined): {
+  support: IdeaEvidence[];
+  refute: IdeaEvidence[];
+  contrast: IdeaEvidence[];
+} {
   const list = Array.isArray(evidence) ? evidence : [];
-  return {
-    support: list.filter((e) => e.stance !== 'refute'),
-    refute: list.filter((e) => e.stance === 'refute'),
-  };
+  const out = { support: [] as IdeaEvidence[], refute: [] as IdeaEvidence[], contrast: [] as IdeaEvidence[] };
+  for (const e of list) {
+    const { role, text } = evidenceRole(e);
+    out[role].push(text === e.why ? e : { ...e, why: text });
+  }
+  return out;
 }
 
 // 真实模型写的标题带尾巴：「尚无文献依据的部分」「尚无依据的论断」「Not yet supported by the literature:」

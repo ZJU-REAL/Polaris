@@ -79,30 +79,43 @@ function EvidenceSection({ idea }: { idea: IdeaDetail }) {
   const support = grouped.support.filter((e) => !isLead(e));
   const leads = grouped.support.filter(isLead);
   const refute = grouped.refute;
+  const contrast = grouped.contrast;
   const [allParents, setAllParents] = useState(false);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const cited = new Set((idea.evidence ?? []).map((e) => e.paper_id).filter(Boolean));
   const parents = idea.parent_papers.filter((p) => !cited.has(p.id));
   const shownParents = allParents ? parents : parents.slice(0, 5);
-  const stanced = support.length + refute.length;
+  const stanced = support.length + refute.length + contrast.length;
   const total = stanced + leads.length;
+  // 研究方案一次引十几篇：每组先列 4 条，其余点开
+  const cap = idea.depth === 'proposal' ? 4 : Infinity;
 
-  const group = (label: string, tone: string, list: IdeaEvidence[]) =>
-    list.length > 0 && (
-      <div className="idea-ev-group">
+  const group = (key: string, label: string, tone: string, list: IdeaEvidence[]) => {
+    if (list.length === 0) return null;
+    const all = expanded.has(key) || list.length <= cap + 1;
+    return (
+      <div className="idea-ev-group" data-ev-group={key}>
         <div className="idea-ev-label">
-          <span className={'task-dot ' + tone} />
+          {tone && <span className={'task-dot ' + tone} />}
           {label}
           <span className="idea-sec-note">{tr(`${list.length} 篇`, list.length === 1 ? '1 paper' : `${list.length} papers`)}</span>
         </div>
-        <ClaimList list={list} />
+        <ClaimList list={all ? list : list.slice(0, cap)} />
+        {!all && (
+          <button type="button" className="step-toggle" onClick={() => setExpanded((old) => new Set(old).add(key))}>
+            {tr(`显示其余 ${list.length - cap} 篇`, `Show the other ${list.length - cap}`)}
+          </button>
+        )}
       </div>
     );
+  };
 
   return (
     <Section id="evidence" title={tr('文献依据', 'Evidence')} note={stanced > 0 ? tr('每条是一句论断，下面是支持或反对它的论文和原文。', 'Each item is a claim, then the papers for or against it with the passage.') : undefined}>
-      {group(tr('支持', 'Supporting'), 'is-ok', support)}
-      {group(tr('反对', 'Against'), 'is-err', refute)}
-      {group(tr('提出它的线索', 'What prompted it'), '', leads)}
+      {group('support', tr('支持', 'Supporting'), 'is-ok', support)}
+      {group('refute', tr('反对', 'Against'), 'is-err', refute)}
+      {group('contrast', tr('用来对照', 'For comparison'), '', contrast)}
+      {group('leads', tr('提出它的线索', 'What prompted it'), '', leads)}
       {total === 0 && parents.length === 0 && <div className="idea-empty">{tr('这个想法没有记录文献依据。', 'No evidence from the papers is recorded for this idea.')}</div>}
       {parents.length > 0 && (
         <div className="idea-ev-group">
@@ -137,6 +150,8 @@ function EvidenceSection({ idea }: { idea: IdeaDetail }) {
 
 function GoalSection({ goal }: { goal: IdeaGoal }) {
   const [showSmoke, setShowSmoke] = useState(false);
+  // 先给问题、任务和目标；范围、成功标准、概念、资源这些查证时才看，点开再读
+  const [showRest, setShowRest] = useState(false);
   const res = goal.resources_needed;
   const scopeObj = goal.scope && typeof goal.scope === 'object' ? goal.scope : undefined;
   const scopeText = typeof goal.scope === 'string' ? goal.scope : null;
@@ -151,6 +166,7 @@ function GoalSection({ goal }: { goal: IdeaGoal }) {
     data.length > 0 ? tr(`数据：${data.join('、')}`, `Data: ${data.join(', ')}`) : null,
     res?.time_weeks != null ? tr(`约 ${res.time_weeks} 周`, `About ${res.time_weeks} weeks`) : null,
   ].filter((x): x is string => !!x);
+  const hasRest = !!scopeText || inScope.length > 0 || outScope.length > 0 || success.length > 0 || concepts.length > 0 || resources.length > 0;
   const row = (label: string, body: ReactNode) => (
     <>
       <dt>{label}</dt>
@@ -170,8 +186,8 @@ function GoalSection({ goal }: { goal: IdeaGoal }) {
         {goal.question && row(tr('核心问题', 'Core question'), goal.question)}
         {goal.task && row(tr('研究任务', 'Task'), goal.task)}
         {objectives.length > 0 && row(tr('具体目标', 'Objectives'), list(objectives))}
-        {scopeText && row(tr('研究范围', 'Scope'), scopeText)}
-        {(inScope.length > 0 || outScope.length > 0) &&
+        {showRest && scopeText && row(tr('研究范围', 'Scope'), scopeText)}
+        {showRest && (inScope.length > 0 || outScope.length > 0) &&
           row(
             tr('研究范围', 'Scope'),
             <>
@@ -189,23 +205,64 @@ function GoalSection({ goal }: { goal: IdeaGoal }) {
               )}
             </>,
           )}
-        {success.length > 0 && row(tr('成功标准', 'Success criteria'), list(success))}
-        {concepts.length > 0 && row(tr('关键概念', 'Key concepts'), concepts.join(tr('、', ', ')))}
-        {resources.length > 0 && row(tr('资源需求', 'Resources'), resources.join(tr('；', '; ')))}
+        {showRest && success.length > 0 && row(tr('成功标准', 'Success criteria'), list(success))}
+        {showRest && concepts.length > 0 && row(tr('关键概念', 'Key concepts'), concepts.join(tr('、', ', ')))}
+        {showRest && resources.length > 0 && row(tr('资源需求', 'Resources'), resources.join(tr('；', '; ')))}
       </dl>
-      {goal.smoke_plan && Object.keys(goal.smoke_plan).length > 0 && (
-        <>
+      {/* 两个展开放在同一行，中间留空（以前紧挨着读成一句话） */}
+      <div className="idea-goal-more">
+        {hasRest && (
+          <button type="button" className="step-toggle" aria-expanded={showRest} onClick={() => setShowRest((v) => !v)} data-testid="goal-more">
+            {showRest ? tr('收起范围和标准', 'Hide scope and criteria') : tr('范围、成功标准和所需资源', 'Scope, success criteria and resources')}
+          </button>
+        )}
+        {goal.smoke_plan && Object.keys(goal.smoke_plan).length > 0 && (
           <button type="button" className="step-toggle" aria-expanded={showSmoke} onClick={() => setShowSmoke((v) => !v)}>
             {showSmoke ? tr('收起快速验证实验', 'Hide the quick validation plan') : tr('快速验证实验（1–3 天见结果）', 'Quick validation plan (results in 1–3 days)')}
           </button>
-          {showSmoke && (
-            <pre className="codeblock" style={{ fontSize: 11, marginTop: 8 }}>
-              {JSON.stringify(goal.smoke_plan, null, 2)}
-            </pre>
-          )}
+        )}
+      </div>
+      {goal.smoke_plan && Object.keys(goal.smoke_plan).length > 0 && (
+        <>
+          {showSmoke && <SmokePlan plan={goal.smoke_plan as Record<string, unknown>} />}
         </>
       )}
     </Section>
+  );
+}
+
+/** 快速验证实验：目的 / 步骤 / 看什么 / 什么结果算可行 / 大约多久。认不出的字段原样列出（不再整块打印 JSON）。 */
+function SmokePlan({ plan }: { plan: Record<string, unknown> }) {
+  const text = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : null);
+  const steps = Array.isArray(plan.steps) ? plan.steps.filter((x): x is string => typeof x === 'string') : [];
+  const known = new Set(['goal', 'steps', 'metric', 'expected_signal', 'est_hours']);
+  const rest = Object.entries(plan).filter(([k, v]) => !known.has(k) && text(v));
+  const hours = typeof plan.est_hours === 'number' ? plan.est_hours : null;
+  return (
+    <dl className="idea-goal" style={{ marginTop: 8 }} data-testid="smoke-plan">
+      {text(plan.goal) && (<><dt>{tr('想先确认什么', 'What it checks')}</dt><dd>{text(plan.goal)}</dd></>)}
+      {steps.length > 0 && (
+        <>
+          <dt>{tr('步骤', 'Steps')}</dt>
+          <dd>
+            <ol>
+              {steps.map((x, i) => (
+                <li key={i}>{x}</li>
+              ))}
+            </ol>
+          </dd>
+        </>
+      )}
+      {text(plan.metric) && (<><dt>{tr('看什么', 'What to measure')}</dt><dd>{text(plan.metric)}</dd></>)}
+      {text(plan.expected_signal) && (<><dt>{tr('什么结果算可行', 'What counts as promising')}</dt><dd>{text(plan.expected_signal)}</dd></>)}
+      {hours !== null && (<><dt>{tr('大约多久', 'Roughly how long')}</dt><dd>{tr(`约 ${hours} 小时`, `About ${hours} hours`)}</dd></>)}
+      {rest.map(([k, v]) => (
+        <span key={k} style={{ display: 'contents' }}>
+          <dt>{k}</dt>
+          <dd>{text(v)}</dd>
+        </span>
+      ))}
+    </dl>
   );
 }
 
@@ -543,7 +600,7 @@ export function IdeaDetailPage() {
 
       <Section id="plan" title={proposal ? tr('研究方案', 'Proposal') : tr('方法与实验', 'Method and experiments')}>
         {sections.length > 0 ? (
-          <PlanSections sections={sections} renderPaperRef={renderPaperRef} anchorPrefix="plan-" />
+          <PlanSections sections={sections} renderPaperRef={renderPaperRef} anchorPrefix="plan-" collapsedPx={proposal ? 112 : undefined} />
         ) : (
           <div className="idea-empty">{tr('还没有写方法和实验。', 'No method or experiments written yet.')}</div>
         )}
