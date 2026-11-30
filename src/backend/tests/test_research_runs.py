@@ -1151,7 +1151,14 @@ async def test_transient_failure_with_a_pending_auto_retry_still_counts_as_runni
     assert detail["survey"]["state"] == "paused_error" and detail["next_retry_at"]
     assert detail["retry_attempt"] == 1
     assert detail["last_error"]["transient"] is True
-    assert set(detail["last_error"]) == {"code", "message", "transient", "source"}
+    # 原始报错不外露；那句话另带 code + 参数，界面可以按语言自己出
+    assert set(detail["last_error"]) == {"code", "message", "transient", "source", "message_i18n"}
+    assert detail["last_error"]["message_i18n"]["code"] == "error.message"
+    assert detail["last_error"]["message"] == "执行步骤时出错：网络连接失败"
+    # 英文界面：同一句按请求语言渲染（#871）
+    english = {**headers, "Accept-Language": "en"}
+    detail_en = (await client.get(f"/api/research/{run_id}", headers=english)).json()
+    assert detail_en["last_error"]["message"] == "A step failed: Network connection failed"
 
     # 自动重试用完：来源连不上
     async with get_sessionmaker()() as session:
@@ -1164,6 +1171,11 @@ async def test_transient_failure_with_a_pending_auto_retry_still_counts_as_runni
     run = await _run_row(run_id)
     assert run.status == "needs_attention"
     assert run.attention["code"] == "SURVEY_SOURCES_UNREACHABLE"
+    attention = (await client.get(f"/api/research/{run_id}", headers=english)).json()["attention"]
+    assert attention["detail"] == "A step failed: Network connection failed"
+    assert attention["detail_i18n"]["params"]["reason"] == {"code": "error.code.NETWORK"}
+    attention = (await client.get(f"/api/research/{run_id}", headers=headers)).json()["attention"]
+    assert attention["detail"] == "执行步骤时出错：网络连接失败"  # 中文请求、老客户端不变
 
 
 async def test_busy_model_while_finding_hypotheses_keeps_running_until_retries_run_out(

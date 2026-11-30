@@ -13,7 +13,8 @@ from __future__ import annotations
 import contextvars
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
-from typing import Literal
+from typing import Any, Literal
+from urllib.parse import parse_qs
 
 Lang = Literal["zh", "en"]
 
@@ -89,3 +90,32 @@ async def iterate_in_lang[T](events: AsyncIterator[T], lang: str | None) -> Asyn
             except StopAsyncIteration:
                 return
         yield event
+
+
+class LangMiddleware:
+    """每个请求按 ``lang`` 查询参数 / ``Accept-Language`` 定下 :func:`tr` 用的语言。
+
+    纯 ASGI 中间件：语言设在本请求的上下文里，路由、序列化、流式响应（在子任务里
+    跑，继承这份上下文）都看得到，请求结束复位。引擎写的句子（core/texts.py）在
+    读出来的时候据此按界面语言重新渲染。
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope.get("type") not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        query = parse_qs((scope.get("query_string") or b"").decode("latin-1"))
+        explicit = (query.get("lang") or [None])[0]
+        header = None
+        for name, value in scope.get("headers") or []:
+            if name == b"accept-language":
+                header = value.decode("latin-1")
+                break
+        token = _current.set(resolve_lang(explicit, header))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _current.reset(token)

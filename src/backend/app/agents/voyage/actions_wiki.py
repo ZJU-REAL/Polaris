@@ -32,6 +32,7 @@ from app.agents.voyage.actions import ActionContext, register
 from app.agents.voyage.actions_ideas import cosine_similarity
 from app.core.db import get_sessionmaker
 from app.core.embedding_space import active_space
+from app.core.texts import coded, render, say
 from app.models.activity import Activity
 from app.models.base import utcnow
 from app.models.daily_feed import DailyFeedEntry
@@ -946,14 +947,17 @@ async def _survey_search(
             + (f"，出错：{error_of[source_id]}" if source_id in error_of else "")
         )
 
-    messages: list[str] = []
+    # 提示的中文原文与 code + 参数一一对应（core/texts.py）：调研页按界面语言渲染
+    notes: list[dict[str, Any]] = []
     if fetched_total == 0:
-        messages.append("本次所有数据源均返回 0 篇；请复查检索配置、源站状态和时间窗口。")
+        notes.append(coded("survey.note.no_results"))
     if state.get("plan_error"):
-        messages.append(
-            f"没能让模型写检索查询（{state['plan_error']}），这次只用了简报里的关键词。"
-        )
-    messages.extend(f"数据源失败——{e['source']}：{e['error']}" for e in result.errors)
+        notes.append(coded("survey.note.query_plan_failed", error=str(state["plan_error"])))
+    notes.extend(
+        coded("survey.note.source_failed", source=str(e["source"]), error=str(e["error"]))
+        for e in result.errors
+    )
+    messages = [render(note, lang="zh") or "" for note in notes]
     foundation_since = now - timedelta(days=365 * survey_search.FOUNDATION_YEARS)
     diagnostics = {
         "strategy": "survey",
@@ -969,6 +973,7 @@ async def _survey_search(
         "cap_hit": result.unique > limit,
         "status": "warning" if messages else "ok",
         "messages": messages,
+        "message_codes": notes,
         "source_errors": result.errors,
         # 查过但一条没回的来源也记 0：不记的话界面上像是根本没查过它
         "source_counts": dict(result.fetched),
@@ -1864,10 +1869,10 @@ async def expand_citations(ctx: ActionContext, params: dict[str, Any]) -> dict[s
             search_stats["inserted"] = int(search_stats.get("inserted") or 0) + len(inserted)
             if state.get("error"):
                 # 给调研页的提示：这一步没做成，论文只来自关键词检索
-                search_stats["messages"] = [
-                    *(search_stats.get("messages") or []),
-                    f"按引用关系扩展没有做成（{str(state['error'])[:120]}），这次只用了检索到的论文",
-                ]
+                note, note_i18n = say("survey.note.expand_failed", error=str(state["error"])[:120])
+                search_stats["messages"] = [*(search_stats.get("messages") or []), note]
+                if isinstance(search_stats.get("message_codes"), list):
+                    search_stats["message_codes"] = [*search_stats["message_codes"], note_i18n]
             ctx.checkpoint["ingest_search_stats"] = search_stats
         await ctx.log(
             f"按引用关系扩展：{state.get('seeds', 0)} 篇种子 → 候选 {state.get('candidates', 0)}"

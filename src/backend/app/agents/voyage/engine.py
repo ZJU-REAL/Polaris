@@ -45,8 +45,7 @@ from app.agents.voyage.failures import (
     clear_auto_retry,
     describe_failure,
     error_record,
-    notice_payload,
-    pause_notice,
+    pause_notice_message,
     schedule_auto_retry,
 )
 from app.agents.voyage.helm import Helm
@@ -56,6 +55,7 @@ from app.agents.voyage.sextant import Sextant
 from app.core.db import get_sessionmaker, is_busy_error
 from app.core.events import EventBus
 from app.core.llm.router import LLMRouter, get_llm_router
+from app.core.texts import coded, error_message_i18n, say, step_label
 from app.models.base import utcnow
 from app.models.gate import Gate
 from app.models.llm_config import LLMUsage
@@ -150,12 +150,12 @@ async def _park_run_once(
         for row in (await session.execute(stmt)).scalars().all():
             row.status = "failed"
             row.finished_at = utcnow()
-            row.verdict = {"passed": False, "reason": str(error.get("message") or "")}
+            row.verdict = _error_verdict(error)
         await session.commit()
         await session.refresh(run)
         created_by, cursor = run.created_by, run.cursor
         # 给人看的一句话（何时自动重试），原始报错只进 payload
-        notice = pause_notice(error, checkpoint)
+        notice, notice_payload = pause_notice_message(error, checkpoint)
         serialized: dict[str, Any] | None = None
         try:
             message = await messages_service.append_message(
@@ -164,7 +164,7 @@ async def _park_run_once(
                 role="agent",
                 kind="info",
                 text=notice,
-                payload=notice_payload(error),
+                payload=notice_payload,
             )
             serialized = messages_service.serialize_message(message)
         except Exception:  # noqa: BLE001 — 播报是尽力而为，任务已经停好了
@@ -190,6 +190,34 @@ async def _park_run_once(
     except Exception:  # noqa: BLE001 — 事件只是加速界面刷新，轮询照样能看到新状态
         logger.warning("could not publish pause events for voyage %s", run_id, exc_info=True)
     return True
+
+
+def _ask(code: str, **params: Any) -> dict[str, Any]:
+    """提问的 ``question``（中文原文）+ ``i18n``，直接 ``**`` 进 :meth:`_raise_ask`。"""
+    text, i18n = say(code, **params)
+    return {"question": text, "i18n": i18n}
+
+
+def _info(code: str, **params: Any) -> dict[str, Any]:
+    """播报的 ``text``（中文原文）+ ``i18n``，直接 ``**`` 进 :meth:`_post_agent_message`。"""
+    text, i18n = say(code, **params)
+    return {"text": text, "i18n": i18n}
+
+
+def _error_verdict(error: dict[str, Any]) -> dict[str, Any]:
+    """任务停下时把停在半路的那一步判失败：理由是 last_error 的那句话（带 i18n）。"""
+    reason = str(error.get("message") or "")
+    verdict: dict[str, Any] = {"passed": False, "reason": reason}
+    if (i18n := error_message_i18n(reason)) is not None:
+        verdict["i18n"] = i18n
+    return verdict
+
+
+def _step_name(step: VoyageStep) -> dict[str, Any] | str:
+    """句子里提到一步时用的参数：认得的动作给 code（按语言出名字），否则原标题。"""
+    label = step_label(step.action, step.title)
+    # 中文照旧用原标题（text），英文按 code 出名字
+    return {**label, "text": step.title} if label is not None else step.title
 
 
 def _replan_progress(checkpoint: dict[str, Any], diagnosis: str) -> tuple[int, str, bool]:
@@ -434,8 +462,14 @@ class VoyageEngine:
         payload: dict[str, Any] | None = None,
         status: str = "none",
         step_id: uuid.UUID | None = None,
+        i18n: dict[str, Any] | None = None,
     ) -> None:
-        """agent 侧消息落对话流 + SSE `message` 事件（尽力而为，不影响主流程）。"""
+        """agent 侧消息落对话流 + SSE `message` 事件（尽力而为，不影响主流程）。
+
+        ``i18n``：这句话的 code + 参数（core/texts.py），存进 payload，读的时候按语言渲染。
+        """
+        if i18n is not None:
+            payload = {**(payload or {}), "i18n": i18n}
         try:
             message = await messages_service.append_message(
                 session,
@@ -474,6 +508,7 @@ class VoyageEngine:
         options: list[dict[str, Any]] | None = None,
         step: VoyageStep | None = None,
         fallback_status: str = "paused_error",
+        i18n: dict[str, Any] | None = None,
     ) -> None:
         """插入一条 ask 消息并把任务转 paused_ask（与 paused_gate 同构：结束本次
         后台任务，回答后由 resume_voyage 续跑）。
@@ -507,6 +542,8 @@ class VoyageEngine:
         )
         if existing is None:
             payload: dict[str, Any] = {"ask_kind": ask_kind}
+            if i18n is not None:
+                payload["i18n"] = i18n
             if context:
                 payload["context"] = context
             if options:
@@ -658,7 +695,7 @@ class VoyageEngine:
                 session,
                 run,
                 ask_kind="replan_error",
-                question="按你的指示扩展计划时 AI 未能给出有效方案，请补充更具体的指示，或选择放弃",
+                **_ask("ask.extend_failed"),
                 context={"error": str(e)},
                 options=_ASK_OPTIONS["continue_abort"],
             )
@@ -687,7 +724,7 @@ class VoyageEngine:
                 session,
                 run,
                 ask_kind="replan_error",
-                question="按你的指示扩展计划时编辑未通过校验，请补充更具体的指示，或选择放弃",
+                **_ask("ask.extend_rejected"),
                 context={"error": str(e)},
                 options=_ASK_OPTIONS["continue_abort"],
             )
@@ -851,7 +888,7 @@ class VoyageEngine:
                 session,
                 run,
                 ask_kind="planning_failed",
-                question="AI 没能为这个目标规划出有效的执行计划，请补充更具体的指示，或选择放弃",
+                **_ask("ask.planning_failed"),
                 context={"error": str(e)},
                 options=_ASK_OPTIONS["continue_abort"],
                 fallback_status="failed",
@@ -977,8 +1014,7 @@ class VoyageEngine:
                         session,
                         run,
                         ask_kind="budget",
-                        question="token 预算已用尽，而且还没有可以收尾的产出。"
-                        "追加预算继续，还是放弃？",
+                        **_ask("ask.budget"),
                         context={
                             "used_tokens": int(usage.get("total_tokens", 0)),
                             "max_tokens": int((run.budget or {}).get("max_tokens", 0) or 0),
@@ -1026,8 +1062,7 @@ class VoyageEngine:
                     session,
                     run,
                     ask_kind="done_criteria",
-                    question=f"所有步骤已执行完，但完成标准还没达成：{verdict.get('reason')}。"
-                    "接受当前结果为完成，还是继续补做？",
+                    **_ask("ask.done_criteria", reason=str(verdict.get("reason") or "")),
                     context={"reason": str(verdict.get("reason") or "")},
                     options=_ASK_OPTIONS["done_criteria"],
                 )
@@ -1136,7 +1171,7 @@ class VoyageEngine:
                 session,
                 run,
                 kind="info",
-                text=f"已收到你的 {len(guidance_msgs)} 条建议，执行「{step_row.title}」时一并参考",
+                **_info("info.guidance_for_step", n=len(guidance_msgs), step=_step_name(step_row)),
                 step_id=step_row.id,
             )
         retry_note = f"（第 {step_row.attempt} 次尝试）" if step_row.attempt > 1 else ""
@@ -1346,9 +1381,11 @@ class VoyageEngine:
         # （重试 / 换方案 / 放弃）。无人值守 run 降级 paused_error（可 resume）。
         if step_def.get("on_failure") == "fail":
             await self._emit_log(run, f"步骤失败（不自动重试）：{diagnosis}", level="error")
-            attempts_note = f"（已尝试 {node.attempt} 次）" if node.attempt > 1 else ""
+            attempts_note: dict[str, Any] | str = (
+                coded("ask.attempts_note", n=node.attempt) if node.attempt > 1 else ""
+            )
             # 临时性故障的原始报错（整段 HTTP 响应）不进问题正文，留在 context 里
-            reason = diagnosis[:500]
+            reason: dict[str, Any] | str = diagnosis[:500]
             failure = self._step_failure(node)
             if failure is not None and failure.get("transient") is True:
                 reason = str(
@@ -1356,11 +1393,14 @@ class VoyageEngine:
                     or MESSAGES.get(str(failure.get("code")))
                     or MESSAGES["UPSTREAM_UNAVAILABLE"]
                 )
+                reason = error_message_i18n(reason) or reason
             await self._raise_ask(
                 session,
                 run,
                 ask_kind="fatal_step",
-                question=f"步骤「{node.title}」失败了{attempts_note}：{reason}。怎么处理？",
+                **_ask(
+                    "ask.fatal_step", step=_step_name(node), attempts=attempts_note, reason=reason
+                ),
                 context={
                     "step_title": node.title,
                     "diagnosis": diagnosis[:2000],
@@ -1391,7 +1431,9 @@ class VoyageEngine:
                 session,
                 run,
                 kind="info",
-                text=f"步骤「{node.title}」失败，任务已暂停：{diagnosis[:500]}",
+                **_info(
+                    "info.step_failed_paused", step=_step_name(node), diagnosis=diagnosis[:500]
+                ),
                 step_id=node.id,
             )
             await self._pause_on_error(session, run, error)
@@ -1469,14 +1511,14 @@ class VoyageEngine:
         run.checkpoint = checkpoint
         await session.commit()
         if announce_step is not None:
-            notice = pause_notice(error, checkpoint)
+            notice, notice_payload = pause_notice_message(error, checkpoint)
             await self._emit_log(run, notice, level="error", step_id=announce_step.id)
             await self._post_agent_message(
                 session,
                 run,
                 kind="info",
                 text=notice,
-                payload=notice_payload(error),
+                payload=notice_payload,
                 step_id=announce_step.id,
             )
         await self._set_status(session, run, "paused_error")
@@ -1695,8 +1737,7 @@ class VoyageEngine:
                 session,
                 run,
                 ask_kind="no_progress",
-                question=f"同一个问题连续 {MAX_REPLANS} 次计划调整仍未解决"
-                f"（问题：{diagnosis[:300]}）。需要你给出指示，或选择收尾/放弃",
+                **_ask("ask.no_progress_edit", n=MAX_REPLANS, diagnosis=diagnosis[:300]),
                 context={"diagnosis": diagnosis[:2000], "replans": replans},
                 options=_ASK_OPTIONS["no_progress"],
                 step=failed_node,
@@ -1732,7 +1773,7 @@ class VoyageEngine:
                 session,
                 run,
                 ask_kind="replan_error",
-                question="AI 调整计划时没能给出有效方案，请补充更具体的指示，或选择放弃",
+                **_ask("ask.replan_error"),
                 context={"error": str(e), "diagnosis": diagnosis[:1000]},
                 options=_ASK_OPTIONS["continue_abort"],
                 step=failed_node,
@@ -1746,8 +1787,7 @@ class VoyageEngine:
                 session,
                 run,
                 ask_kind="no_progress",
-                question=f"这一步失败后 AI 认为不必再调整计划（理由：{reason[:300]}）。"
-                "按当前结果收尾，还是给出指示继续？",
+                **_ask("ask.no_adjust", reason=reason[:300]),
                 context={"navigator_reason": reason, "diagnosis": diagnosis[:1000]},
                 options=_ASK_OPTIONS["no_progress"],
                 step=failed_node,
@@ -1762,7 +1802,7 @@ class VoyageEngine:
                 session,
                 run,
                 ask_kind="replan_error",
-                question="AI 给出的计划调整未通过校验，请补充更具体的指示，或选择放弃",
+                **_ask("ask.plan_edit_rejected"),
                 context={"error": str(e), "diagnosis": diagnosis[:1000]},
                 options=_ASK_OPTIONS["continue_abort"],
                 step=failed_node,
@@ -1800,7 +1840,7 @@ class VoyageEngine:
                 session,
                 run,
                 kind="info",
-                text=f"计划调整时参考了你的 {len(guidance_msgs)} 条建议",
+                **_info("info.guidance_for_plan_edit", n=len(guidance_msgs)),
                 step_id=failed_node.id,
             )
         await self._emit_log(
@@ -1836,8 +1876,7 @@ class VoyageEngine:
                 session,
                 run,
                 ask_kind="no_progress",
-                question=f"同一个问题连续 {MAX_REPLANS} 次重规划仍未解决"
-                f"（问题：{diagnosis[:300]}）。需要你给出指示，或选择收尾/放弃",
+                **_ask("ask.no_progress_replan", n=MAX_REPLANS, diagnosis=diagnosis[:300]),
                 context={"diagnosis": diagnosis[:2000], "replans": replans},
                 options=_ASK_OPTIONS["no_progress"],
                 step=failed_node,
@@ -1859,7 +1898,7 @@ class VoyageEngine:
                 session,
                 run,
                 ask_kind="replan_error",
-                question="AI 重规划时没能给出有效方案，请补充更具体的指示，或选择放弃",
+                **_ask("ask.replan_failed"),
                 context={"error": str(e), "diagnosis": diagnosis[:1000]},
                 options=_ASK_OPTIONS["continue_abort"],
                 step=failed_node,
@@ -1915,7 +1954,7 @@ class VoyageEngine:
                 session,
                 run,
                 kind="info",
-                text=f"重规划时参考了你的 {len(guidance_msgs)} 条建议",
+                **_info("info.guidance_for_replan", n=len(guidance_msgs)),
                 step_id=failed_node.id,
             )
         await self._emit_log(

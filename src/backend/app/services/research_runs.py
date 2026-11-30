@@ -44,6 +44,7 @@ from app.agents.voyage.failures import (
 from app.core.db import is_busy_error
 from app.core.llm import pricing
 from app.core.llm.base import Message
+from app.core.texts import is_coded, localize
 from app.models.base import utcnow
 from app.models.hypothesis import HypothesisNode
 from app.models.idea import Idea
@@ -1605,6 +1606,16 @@ async def _survey_read(
     ]
     if stats:
         out.notes = [str(m) for m in (stats.get("messages") or [])]
+        codes = stats.get("message_codes")
+        # 记了 code 的（新任务）与 messages 一一对应：按请求语言渲染；老任务只有原文
+        if isinstance(codes, list) and len(codes) == len(out.notes):
+            out.note_items = [
+                {**c, "text": localize(c, text)} if is_coded(c) else {"text": text}
+                for c, text in zip(codes, out.notes, strict=True)
+            ]
+            out.notes = [item["text"] for item in out.note_items]
+        else:
+            out.note_items = [{"text": text} for text in out.notes]
         errors = {
             str(e.get("source")): str(e.get("error") or "")
             for e in (stats.get("source_errors") or [])

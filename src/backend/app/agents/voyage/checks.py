@@ -19,6 +19,8 @@ Sextant 从「LLM 裁判」变成「检查执行器」：确定性检查先跑�
 from collections.abc import Callable
 from typing import Any
 
+from app.core.texts import coded, say
+
 DETERMINISTIC_CHECK_KINDS = frozenset(
     {"no_error", "exit_code", "artifact_exists", "schema_valid", "metric", "min_count"}
 )
@@ -51,59 +53,65 @@ def _dig(data: Any, dotted: str) -> Any:
     return current
 
 
-def _check_no_error(check: dict, observation: dict, checkpoint: dict) -> str | None:
+Problem = dict[str, Any]  # core/texts.py 的 {code, params}：哪条检查、期望与实际
+
+
+def _check_no_error(check: dict, observation: dict, checkpoint: dict) -> Problem | None:
     error = observation.get("error")
-    return f"步骤报错：{error}" if error else None
+    return coded("check.no_error", error=str(error)) if error else None
 
 
-def _check_exit_code(check: dict, observation: dict, checkpoint: dict) -> str | None:
+def _check_exit_code(check: dict, observation: dict, checkpoint: dict) -> Problem | None:
     expected = int(check.get("value", 0))
     actual = observation.get("exit_code")
     if actual is None:
-        return f"observation 缺少 exit_code（期望 {expected}）"
+        return coded("check.exit_code_missing", expected=expected)
     if int(actual) != expected:
-        return f"exit_code {actual} != 期望 {expected}"
+        return coded("check.exit_code", actual=actual, expected=expected)
     return None
 
 
-def _check_artifact_exists(check: dict, observation: dict, checkpoint: dict) -> str | None:
+def _check_artifact_exists(check: dict, observation: dict, checkpoint: dict) -> Problem | None:
     key = str(check.get("key") or "")
     value = _dig(checkpoint, key)
     if value is None or value == "" or value == [] or value == {}:
-        return f"产物缺失：checkpoint 中 {key!r} 为空"
+        return coded("check.artifact_missing", key=repr(key))
     return None
 
 
-def _check_schema_valid(check: dict, observation: dict, checkpoint: dict) -> str | None:
+def _check_schema_valid(check: dict, observation: dict, checkpoint: dict) -> Problem | None:
     field = str(check.get("field") or "")
     data = _dig(observation, field) if field else observation
+    name = field or "<observation>"
     if not isinstance(data, dict):
-        return f"字段 {field or '<observation>'} 不是对象（实际 {type(data).__name__}）"
+        return coded("check.not_object", field=name, type=type(data).__name__)
     required = check.get("required_keys") or []
     missing = [k for k in required if k not in data]
     if missing:
-        return f"字段 {field or '<observation>'} 缺少必需键：{missing}"
+        return coded("check.missing_keys", field=name, missing=str(missing))
     return None
 
 
-def _check_metric(check: dict, observation: dict, checkpoint: dict) -> str | None:
+def _check_metric(check: dict, observation: dict, checkpoint: dict) -> Problem | None:
     name = str(check.get("name") or "")
     op = str(check.get("op") or ">=")
     target = check.get("value")
     if op not in _OPS or target is None:
-        return f"metric 检查配置非法（op={op!r} value={target!r}）"
+        return coded("check.metric_config", op=repr(op), value=repr(target))
     metrics = observation.get("metrics")
     value = metrics.get(name) if isinstance(metrics, dict) else None
     if value is None:
-        return f"指标 {name} 未在 observation.metrics 中给出（期望 {op} {target}）"
+        return coded("check.metric_missing", name=name, op=op, target=target)
     try:
         ok = _OPS[op](float(value), float(target))
     except (TypeError, ValueError):
-        return f"指标 {name} 值 {value!r} 不是数字"
-    return None if ok else f"指标 {name} = {value}，不满足 {op} {target}"
+        return coded("check.metric_not_number", name=name, value=repr(value))
+    if ok:
+        return None
+    return coded("check.metric_failed", name=name, value=value, op=op, target=target)
 
 
-def _check_min_count(check: dict, observation: dict, checkpoint: dict) -> str | None:
+def _check_min_count(check: dict, observation: dict, checkpoint: dict) -> Problem | None:
     """字段数量 ≥ value。observation 里没有就去 checkpoint 找。
 
     回落是为了让这条检查能用在 **voyage 级完成标准**上：``_finalize`` 求值时
@@ -120,13 +128,19 @@ def _check_min_count(check: dict, observation: dict, checkpoint: dict) -> str | 
     elif isinstance(value, list | dict | str):
         count = len(value)
     else:
-        return f"字段 {field} 缺失或不可计数（期望数量 ≥ {minimum}）"
+        return coded("check.count_missing", field=field, minimum=minimum)
     if count < minimum:
-        return f"字段 {field} 数量 {count} < 最低要求 {minimum}"
+        return coded("check.count_low", field=field, count=count, minimum=minimum)
     return None
 
 
-_CHECKERS: dict[str, Callable[[dict, dict, dict], str | None]] = {
+def coded_verdict(passed: bool, code: str, **params: Any) -> dict[str, Any]:
+    """一条结论：reason 是中文原文，i18n 是它的 code + 参数（读的时候按语言渲染）。"""
+    reason, i18n = say(code, **params)
+    return {"passed": passed, "reason": reason, "i18n": i18n}
+
+
+_CHECKERS: dict[str, Callable[[dict, dict, dict], Problem | None]] = {
     "no_error": _check_no_error,
     "exit_code": _check_exit_code,
     "artifact_exists": _check_artifact_exists,
@@ -175,12 +189,12 @@ def run_deterministic_checks(
             continue
         checker = _CHECKERS.get(kind)
         if checker is None:
-            return {"passed": False, "reason": f"未知检查类型：{kind!r}"}, []
-        error = checker(check, obs, cp)
-        if error:
-            return {"passed": False, "reason": f"[{kind}] {error}"}, []
+            return coded_verdict(False, "verdict.check_unknown", kind=repr(kind)), []
+        problem = checker(check, obs, cp)
+        if problem:
+            return coded_verdict(False, "verdict.check_failed", kind=kind, error=problem), []
         passed_kinds.append(kind)
     if rubrics:
         return None, rubrics
     summary = "、".join(passed_kinds) or "无"
-    return {"passed": True, "reason": f"确定性检查全部通过（{summary}）"}, []
+    return coded_verdict(True, "verdict.checks_passed", summary=summary), []

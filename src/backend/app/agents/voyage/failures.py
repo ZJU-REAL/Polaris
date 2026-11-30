@@ -23,6 +23,7 @@ from typing import Any
 
 from app.agents.voyage.errorsig import error_text
 from app.core.errors import PreconditionError
+from app.core.texts import CATALOG, ERROR_REASONS, ERROR_WHERE, coded, error_message_i18n, render
 from app.models.base import utcnow
 
 
@@ -34,35 +35,32 @@ class FailureClass:
     user_message: str | None = None
 
 
-# 错误码 → 给人看的一句话。引擎没有界面语言的概念，这里是兜底文案；
-# 界面拿 code 自己出中英文。
+# 错误码 → 给人看的一句话（中文原文）。中英两份都在 core/texts.py；读出来时按界面
+# 语言重新渲染（texts.error_message_i18n），界面也可以拿 code 自己出文案。
 MESSAGES: dict[str, str] = {
-    "NETWORK": "网络连接失败",
-    "TIMEOUT": "请求超时",
-    "RATE_LIMITED": "请求太频繁，被对方服务暂时限流",
-    "UPSTREAM_UNAVAILABLE": "对方服务暂时不可用",
-    "DB_BUSY": "本地数据库正忙",
-    "AUTH": "对方服务拒绝了访问（密钥或登录状态有问题）",
-    "BAD_REQUEST": "对方服务不接受这次请求",
-    "NOT_CONFIGURED": "还没有配置可用的模型",
-    "REFUSAL": "模型拒绝了这次请求",
-    "INVALID_OUTPUT": "拿到的结果不符合要求",
-    "MISSING_PREREQUISITE": "缺少运行所需的文件或组件",
-    "INTERNAL": "程序内部出错",
-    "STEP_FAILED": "这一步执行失败",
-    "CHECK_FAILED": "这一步的结果没有通过检查",
-    "NEEDS_USER": "需要你来决定下一步",
-    "NO_PROGRESS": "多次自动恢复后仍然没有进展",
+    code: ERROR_REASONS[code][0]
+    for code in (
+        "NETWORK",
+        "TIMEOUT",
+        "RATE_LIMITED",
+        "UPSTREAM_UNAVAILABLE",
+        "DB_BUSY",
+        "AUTH",
+        "BAD_REQUEST",
+        "NOT_CONFIGURED",
+        "REFUSAL",
+        "INVALID_OUTPUT",
+        "MISSING_PREREQUISITE",
+        "INTERNAL",
+        "STEP_FAILED",
+        "CHECK_FAILED",
+        "NEEDS_USER",
+        "NO_PROGRESS",
+    )
 }
 
 # 出错位置 → 句子开头
-_WHERE: dict[str, str] = {
-    "planner": "规划任务时出错",
-    "verifier": "检查步骤结果时出错",
-    "action": "执行步骤时出错",
-    "driver": "任务运行时出错",
-    "reconcile": "任务已暂停",
-}
+_WHERE: dict[str, str] = {source: zh for source, (zh, _en) in ERROR_WHERE.items()}
 
 _NETWORK_ERRNOS = frozenset(
     {
@@ -300,37 +298,31 @@ def auto_retry_attempt(checkpoint: dict[str, Any] | None) -> int:
 
 # 临时性故障的原因（不带「出错位置」前缀，后面接「约 N 分钟后自动重试」）
 _TRANSIENT_REASONS: dict[str, str] = {
-    "LLM_OVERLOADED": "模型服务暂时繁忙",
-    "LLM_RATE_LIMITED": "模型服务请求太频繁，被暂时限流",
-    "LLM_UNREACHABLE": "暂时连不上模型服务",
-    "NETWORK": "网络连接失败",
-    "TIMEOUT": "请求超时",
-    "RATE_LIMITED": "请求太频繁，被对方服务暂时限流",
-    "UPSTREAM_UNAVAILABLE": "对方服务暂时不可用",
-    "DB_BUSY": "本地数据库正忙",
+    code[len("error.transient.") :]: zh
+    for code, (zh, _en) in CATALOG.items()
+    if code.startswith("error.transient.")
 }
 # 规划和检查步骤结果时往外连的只有模型服务：说「模型服务」比「对方服务」准确
 _MODEL_CALL_SOURCES = frozenset({"planner", "verifier"})
-_MODEL_REASONS: dict[str, str] = {
-    "NETWORK": "暂时连不上模型服务",
-    "TIMEOUT": "模型服务响应超时",
-    "RATE_LIMITED": "模型服务请求太频繁，被暂时限流",
-    "UPSTREAM_UNAVAILABLE": "模型服务暂时繁忙",
-}
+_MODEL_REASON_CODES = frozenset({"NETWORK", "TIMEOUT", "RATE_LIMITED", "UPSTREAM_UNAVAILABLE"})
 
 #: 消息 payload 里留的原始报错长度
 NOTICE_DETAIL_CHARS = 500
 
 
-def _transient_reason(error: dict[str, Any]) -> str:
+def _transient_reason(error: dict[str, Any]) -> dict[str, Any]:
     code = str(error.get("code") or "")
-    if error.get("source") in _MODEL_CALL_SOURCES and code in _MODEL_REASONS:
-        return _MODEL_REASONS[code]
-    return _TRANSIENT_REASONS.get(code) or MESSAGES["UPSTREAM_UNAVAILABLE"]
+    if error.get("source") in _MODEL_CALL_SOURCES and code in _MODEL_REASON_CODES:
+        return coded(f"error.model.{code}")
+    if code in _TRANSIENT_REASONS:
+        return coded(f"error.transient.{code}")
+    return coded("error.code.UPSTREAM_UNAVAILABLE")
 
 
-def pause_notice(error: dict[str, Any], checkpoint: dict[str, Any] | None) -> str:
-    """任务停到 paused_error 时对话流里的那一句话。``checkpoint`` 是已经排过自动重试的。
+def pause_notice_i18n(error: dict[str, Any], checkpoint: dict[str, Any] | None) -> dict[str, Any]:
+    """任务停到 paused_error 时对话流里那一句话的 code + 参数（core/texts.py）。
+
+    ``checkpoint`` 是已经排过自动重试的。
 
     - 临时性故障、排了下一次：「模型服务暂时繁忙，约 1 分钟后自动重试（第 1 次，共 3 次）。」
     - 临时性故障、次数用完：说已经试了几次、现在等人；
@@ -342,14 +334,23 @@ def pause_notice(error: dict[str, Any], checkpoint: dict[str, Any] | None) -> st
         if auto_retry_due_at(checkpoint) is not None and 1 <= attempt <= len(
             AUTO_RETRY_DELAYS_MINUTES
         ):
-            minutes = AUTO_RETRY_DELAYS_MINUTES[attempt - 1]
-            total = len(AUTO_RETRY_DELAYS_MINUTES)
-            return f"{reason}，约 {minutes} 分钟后自动重试（第 {attempt} 次，共 {total} 次）。"
+            return coded(
+                "pause.retry_scheduled",
+                reason=reason,
+                minutes=AUTO_RETRY_DELAYS_MINUTES[attempt - 1],
+                attempt=attempt,
+                total=len(AUTO_RETRY_DELAYS_MINUTES),
+            )
         if attempt:
-            return f"{reason}，已自动重试 {attempt} 次仍未恢复，任务已暂停，可以稍后手动重试。"
-        return f"{reason}，任务已暂停，可以稍后重试。"
+            return coded("pause.retries_exhausted", reason=reason, attempt=attempt)
+        return coded("pause.transient", reason=reason)
     message = str(error.get("message") or MESSAGES["INTERNAL"])
-    return f"{message}，任务已暂停。"
+    return coded("pause.stopped", message=error_message_i18n(message) or message)
+
+
+def pause_notice(error: dict[str, Any], checkpoint: dict[str, Any] | None) -> str:
+    """:func:`pause_notice_i18n` 的中文原文（写进消息的 text 与终端日志）。"""
+    return render(pause_notice_i18n(error, checkpoint), lang="zh") or ""
 
 
 def notice_payload(error: dict[str, Any]) -> dict[str, Any] | None:
@@ -358,6 +359,16 @@ def notice_payload(error: dict[str, Any]) -> dict[str, Any] | None:
     if not detail:
         return None
     return {"code": error.get("code"), "detail": detail[:NOTICE_DETAIL_CHARS]}
+
+
+def pause_notice_message(
+    error: dict[str, Any], checkpoint: dict[str, Any] | None
+) -> tuple[str, dict[str, Any]]:
+    """暂停消息的 (text, payload)：payload 带原始报错（排查用）和 ``i18n``（按语言渲染）。"""
+    i18n = pause_notice_i18n(error, checkpoint)
+    payload = dict(notice_payload(error) or {})
+    payload["i18n"] = i18n
+    return render(i18n, lang="zh") or "", payload
 
 
 #: 本地库正忙的原始报错带着整条 SQL 和参数，留这么多就够排查
@@ -393,4 +404,6 @@ __all__ = [
     "error_record",
     "notice_payload",
     "pause_notice",
+    "pause_notice_i18n",
+    "pause_notice_message",
 ]

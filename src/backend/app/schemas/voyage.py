@@ -7,6 +7,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.llm.budgets import DISCOVERY_DEFAULT_EXPANSIONS
+from app.core.texts import (
+    error_message_i18n,
+    localize,
+    localized_message_text,
+    localized_verdict,
+    step_label,
+    task_label,
+)
 
 # 通用创建入口开放的 kind：demo（M1 演示）+ discovery（#642 树搜索探索）。
 # 其余 kind（experiment/writing/…）各有业务入口与专属校验，不走这里。
@@ -79,6 +87,15 @@ class VoyageStepRead(BaseModel):
     attempts: list[Any] | None = None
     started_at: datetime | None
     finished_at: datetime | None
+    # 步骤的名字（core/texts.py）：{code: "step.<动作名>[.变体]", params: {round?, section?}}；
+    # 动作不认得（模型自己起的步骤）为 null，界面用 title。verdict 里另带 i18n
+    label: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _localize(self) -> "VoyageStepRead":
+        self.label = step_label(self.action, self.title)
+        self.verdict = localized_verdict(self.verdict)
+        return self
 
 
 class VoyageErrorRead(BaseModel):
@@ -97,6 +114,15 @@ class VoyageErrorRead(BaseModel):
     at: datetime | None = None
     step_id: uuid.UUID | None = None
     step_title: str | None = None
+    # message 的 code + 参数（core/texts.py）；异常自己写的说明认不出时为 null
+    message_i18n: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _localize(self) -> "VoyageErrorRead":
+        if self.message_i18n is None:
+            self.message_i18n = error_message_i18n(self.message)
+        self.message = localize(self.message_i18n, self.message)
+        return self
 
 
 class IdeaTaskResult(BaseModel):
@@ -170,6 +196,14 @@ class VoyageRead(BaseModel):
     # 仅写想法的任务（idea_forge / discovery）且 status == done 时非空：写了几个想法、
     # 因重复丢了几个。界面不用再拿任务前后的想法列表去比。
     result: IdeaTaskResult | None = None
+    # 任务的名字（core/texts.py）：{code: "task.<kind>[.变体]", params: {subject?, date?}}；
+    # goal 本身不改写（是引擎写的中文原文）
+    goal_i18n: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _label(self) -> "VoyageRead":
+        self.goal_i18n = task_label(self.kind, self.goal)
+        return self
 
     @model_validator(mode="wrap")
     @classmethod
@@ -243,6 +277,13 @@ class VoyageMessageRead(BaseModel):
     step_id: uuid.UUID | None = None
     consumed_at: datetime | None = None  # 仅 kind=chat：被 agent 消费的时间
     created_at: datetime
+
+    @model_validator(mode="after")
+    def _localize(self) -> "VoyageMessageRead":
+        # 引擎写的消息在 payload.i18n 里带 code + 参数：按请求语言渲染 text
+        if self.role == "agent":
+            self.text = localized_message_text(self.text, self.payload)
+        return self
 
 
 class VoyageAskAnswer(BaseModel):

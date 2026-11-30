@@ -4,8 +4,9 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.core.texts import error_message_i18n, localize
 from app.schemas.idea import EvidenceCounts
 from app.schemas.voyage import VoyageMessageRead
 
@@ -124,6 +125,16 @@ class ResearchAttention(BaseModel):
     counts: dict[str, int] = Field(default_factory=dict)
     # 界面给的那一个操作：retry | edit_scope | broaden | add_papers
     action: str = "retry"
+    # detail 是任务停下的那句话时，它的 code + 参数（core/texts.py）；detail 按请求语言渲染
+    detail_i18n: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _localize(self) -> "ResearchAttention":
+        # 可能被验证两遍（model_dump 后再构造）：第二遍 detail 已经渲染过，以 i18n 为准
+        if self.detail_i18n is None:
+            self.detail_i18n = error_message_i18n(self.detail)
+        self.detail = localize(self.detail_i18n, self.detail)
+        return self
 
 
 class ResearchCounts(BaseModel):
@@ -181,9 +192,18 @@ class LastErrorRead(BaseModel):
     """当前阶段的任务为什么停下（引擎写的 last_error 里给界面看的那几项）。"""
 
     code: str
-    message: str
+    message: str  # 按请求语言渲染
     transient: bool = False
     source: str | None = None
+    # message 的 code + 参数（core/texts.py）；认不出时为 null
+    message_i18n: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _localize(self) -> "LastErrorRead":
+        if self.message_i18n is None:
+            self.message_i18n = error_message_i18n(self.message)
+        self.message = localize(self.message_i18n, self.message)
+        return self
 
 
 class SurveyProgress(BaseModel):
@@ -239,7 +259,10 @@ class SurveyRead(BaseModel):
     finished_at: datetime | None = None  # 任务结束（完成 / 失败 / 取消）的时刻
     progress: SurveyProgress = Field(default_factory=SurveyProgress)
     top_papers: list[TopPaper] = Field(default_factory=list)
-    notes: list[str] = Field(default_factory=list)  # 检索的提示（哪个来源失败了等）
+    notes: list[str] = Field(default_factory=list)  # 检索的提示（哪个来源失败了等），按请求语言
+    # 同一组提示的 code + 参数（core/texts.py）：[{code, params, text}]；老任务没记 code 的
+    # 只有 text
+    note_items: list[dict[str, Any]] = Field(default_factory=list)
     sources: list[SourceResult] = Field(default_factory=list)  # 各来源这次拿到多少
     queries: list[SearchQuery] = Field(default_factory=list)  # 这次检索发出的每一条查询
     usage: UsageRead = Field(default_factory=UsageRead)

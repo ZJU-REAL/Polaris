@@ -95,6 +95,12 @@
     "created_by": "<uuid-1>",
     "cursor": 0,
     "goal": "structured agent planning",
+    "goal_i18n": {
+      "code": "task.discovery",
+      "params": {
+        "subject": "structured agent planning"
+      }
+    },
     "id": "<uuid-6>",
     "kind": "discovery",
     "last_error": null,
@@ -684,6 +690,12 @@
     "created_by": "<uuid-1>",
     "cursor": 4,
     "goal": "structured agent planning",
+    "goal_i18n": {
+      "code": "task.discovery",
+      "params": {
+        "subject": "structured agent planning"
+      }
+    },
     "id": "<uuid-6>",
     "kind": "discovery",
     "last_error": null,
@@ -813,6 +825,12 @@
               "prompt_tokens": 49
             },
             "verdict": {
+              "i18n": {
+                "code": "verdict.checks_passed",
+                "params": {
+                  "summary": "no_error"
+                }
+              },
               "passed": true,
               "reason": "确定性检查全部通过（no_error）"
             }
@@ -820,6 +838,9 @@
         ],
         "finished_at": "<ts>",
         "id": "<uuid-7>",
+        "label": {
+          "code": "step.hypothesis.seed"
+        },
         "observation": {
           "node_id": "<uuid-8>",
           "plan_signal": {
@@ -847,6 +868,12 @@
           "prompt_tokens": 49
         },
         "verdict": {
+          "i18n": {
+            "code": "verdict.checks_passed",
+            "params": {
+              "summary": "no_error"
+            }
+          },
           "passed": true,
           "reason": "确定性检查全部通过（no_error）"
         }
@@ -889,6 +916,12 @@
               "prompt_tokens": 1436
             },
             "verdict": {
+              "i18n": {
+                "code": "verdict.checks_passed",
+                "params": {
+                  "summary": "no_error"
+                }
+              },
               "passed": true,
               "reason": "确定性检查全部通过（no_error）"
             }
@@ -896,6 +929,12 @@
         ],
         "finished_at": "<ts>",
         "id": "<uuid-9>",
+        "label": {
+          "code": "step.hypothesis.expand.round",
+          "params": {
+            "round": 1
+          }
+        },
         "observation": {
           "children": [
             "<uuid-10>",
@@ -930,6 +969,12 @@
           "prompt_tokens": 1436
         },
         "verdict": {
+          "i18n": {
+            "code": "verdict.checks_passed",
+            "params": {
+              "summary": "no_error"
+            }
+          },
           "passed": true,
           "reason": "确定性检查全部通过（no_error）"
         }
@@ -966,6 +1011,12 @@
               "prompt_tokens": 95
             },
             "verdict": {
+              "i18n": {
+                "code": "verdict.checks_passed",
+                "params": {
+                  "summary": "no_error"
+                }
+              },
               "passed": true,
               "reason": "确定性检查全部通过（no_error）"
             }
@@ -973,6 +1024,9 @@
         ],
         "finished_at": "<ts>",
         "id": "<uuid-12>",
+        "label": {
+          "code": "step.discovery.summarize"
+        },
         "observation": {
           "node_count": 3,
           "stats": {
@@ -1000,6 +1054,12 @@
           "prompt_tokens": 95
         },
         "verdict": {
+          "i18n": {
+            "code": "verdict.checks_passed",
+            "params": {
+              "summary": "no_error"
+            }
+          },
           "passed": true,
           "reason": "确定性检查全部通过（no_error）"
         }
@@ -1039,6 +1099,12 @@
               "prompt_tokens": 973
             },
             "verdict": {
+              "i18n": {
+                "code": "verdict.checks_passed",
+                "params": {
+                  "summary": "no_error"
+                }
+              },
               "passed": true,
               "reason": "确定性检查全部通过（no_error）"
             }
@@ -1046,6 +1112,9 @@
         ],
         "finished_at": "<ts>",
         "id": "<uuid-13>",
+        "label": {
+          "code": "step.discovery.write_ideas"
+        },
         "observation": {
           "duplicate_detail": [],
           "duplicates": 0,
@@ -1076,6 +1145,12 @@
           "prompt_tokens": 973
         },
         "verdict": {
+          "i18n": {
+            "code": "verdict.checks_passed",
+            "params": {
+              "summary": "no_error"
+            }
+          },
           "passed": true,
           "reason": "确定性检查全部通过（no_error）"
         }

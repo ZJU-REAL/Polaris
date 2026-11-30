@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from app.agents.voyage.checks import run_deterministic_checks
+from app.agents.voyage.checks import coded_verdict, run_deterministic_checks
 from app.agents.voyage.errorsig import error_text
 from app.core.llm.base import Message
 from app.core.llm.errors import LLMSchemaError, LLMTruncatedError
@@ -80,21 +80,21 @@ class Sextant:
                 usage_total["completion_tokens"] += usage.get("completion_tokens", 0)
                 if not verdict["passed"]:
                     return verdict, usage_total
-            return {"passed": True, "reason": "全部检查通过（含 LLM 判定）"}, usage_total
+            return coded_verdict(True, "verdict.all_passed"), usage_total
 
         # ---- 遗留路径（无 checks 声明的步骤）----
         action = str(step_def.get("action", ""))
         acceptance = step_def.get("acceptance")
 
         if action in DETERMINISTIC_ACTIONS:
-            return {"passed": True, "reason": f"确定性步骤 {action} 执行成功"}, {}
+            return coded_verdict(True, "verdict.step_ok", action=action), {}
 
         content = observation.get("content")
         if not content:
-            return {"passed": False, "reason": "步骤无产出（observation.content 为空）"}, {}
+            return coded_verdict(False, "verdict.no_output"), {}
 
         if not acceptance:
-            return {"passed": True, "reason": "未声明验收标准，且步骤有产出，默认通过"}, {}
+            return coded_verdict(True, "verdict.default_pass"), {}
 
         return await self._judge(run, step_def, observation, str(acceptance))
 
@@ -129,7 +129,7 @@ class Sextant:
             )
         except (LLMSchemaError, LLMTruncatedError) as e:
             # 模型给不出一个合法的判定：和以前一样按「未通过」处理，交给重规划
-            return {"passed": False, "reason": f"自动校验没有给出合法的判定：{e}"}, {}
+            return coded_verdict(False, "verdict.judge_invalid", error=str(e)), {}
         except Exception as e:  # noqa: BLE001 — 其余调用失败都要带着原因交给引擎
             raise SextantError(error_text(e)) from e
         usage = {

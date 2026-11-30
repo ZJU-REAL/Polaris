@@ -174,7 +174,11 @@ def test_min_count_falls_back_to_checkpoint():
     # finalize 传的就是 None
     assert checks._check_min_count(check, None, {"iterate": {"primary_metric_runs": 1}}) is None
     # 一轮都没产出主指标 → 必须判失败，且理由能说清
-    reason = checks._check_min_count(check, None, {"iterate": {"stopped_reason": "max_runs"}})
+    # 检查项给的是 code + 参数（#871），渲染出来的那句话要点名字段
+    from app.core.texts import render
+
+    problem = checks._check_min_count(check, None, {"iterate": {"stopped_reason": "max_runs"}})
+    reason = render(problem, lang="zh")
     assert reason and "primary_metric_runs" in reason
 
 

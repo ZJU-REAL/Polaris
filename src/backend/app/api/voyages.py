@@ -20,6 +20,7 @@ from app.core.db import get_session
 from app.core.events import EventBus, get_event_bus, voyage_channel
 from app.core.queue import TaskQueue, get_task_queue
 from app.core.redis import get_redis_dep
+from app.core.texts import localize_event
 from app.models.user import User
 from app.models.voyage import TERMINAL_STATUSES, VoyageMessage, VoyageRun
 from app.schemas.voyage import (
@@ -486,7 +487,8 @@ async def voyage_events(
                         continue
                     event = str(payload.get("event", "message"))
                     data = payload.get("data")
-                    yield _sse_frame(event, data)
+                    # 引擎写的句子按这次请求的语言渲染（core/texts.py）
+                    yield _sse_frame(event, localize_event(event, data))
                     # 航程进入终态 → 结束事件流
                     if (
                         event == "status"

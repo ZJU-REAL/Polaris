@@ -78,6 +78,8 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.File", "f
 [tool.ruff.lint.per-file-ignores]
 # alembic autogenerate 产物，不为格式手改
 "alembic/versions/*" = ["E501", "W291"]
+# 中英文案表：一条模板一行，拆行反而难对照
+"app/core/texts.py" = ["E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["app", "worker"]

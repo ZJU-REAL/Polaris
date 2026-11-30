@@ -14,6 +14,7 @@ from app.api.ws import router as ws_router
 from app.core.config import DESKTOP_ORIGIN, get_settings
 from app.core.db import create_all, dispose_engine, drain_side_writes, get_sessionmaker
 from app.core.hosts import AllowedHostMiddleware
+from app.core.lang import LangMiddleware
 from app.core.llm.router import LLMNotConfiguredError
 from app.core.redis import close_redis
 from app.mcp import mcp_router
@@ -114,6 +115,9 @@ def create_app() -> FastAPI:
         # （app://polaris 是跨源）的 PDF 阅读会因此又变回「等整份下完」。
         expose_headers=["Accept-Ranges", "Content-Range", "Content-Length", "Content-Disposition"],
     )
+
+    # 界面语言（#871）：引擎写的句子读出来时按它渲染
+    app.add_middleware(LangMiddleware)
 
     # 最后添加 = 最外层：Host 不对的请求连 CORS 都不进（#850，防 DNS rebinding）
     app.add_middleware(AllowedHostMiddleware, allowed=settings.allowed_host_list)
