@@ -657,7 +657,10 @@ async def discovery_summarize(ctx: ActionContext, params: dict[str, Any]) -> dic
                 "statement": n.statement,
                 "score": n.score,
                 "reason": prune_reasons.get(str(n.id), "随父分支级联剪枝"),
-                "prune": prune_details.get(str(n.id)),
+                # 结构化原因：自动剪枝的 cause 见 pipeline.prune_reason；随父级联的是
+                # cascade；模型判定剪掉的只有 reason（模型写的话，留在内容的语言里）
+                "prune": prune_details.get(str(n.id))
+                or (None if str(n.id) in prune_reasons else {"cause": "cascade"}),
             }
             for n in nodes
             if n.status == "pruned"
