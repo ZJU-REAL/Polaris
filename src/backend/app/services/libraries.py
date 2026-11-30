@@ -151,6 +151,13 @@ async def get_membership(
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
+#: 人手动把论文收进库时（按 DOI 添加、每日推送里收录、检索结果里勾选加入）可以被
+#: 「提升」为 included 的既有状态：候选（任务找到了、还没轮到打分）和回收站里的
+#: （自动淘汰过）。已经在库内的（scored/fetched/compiled/included）保持原样，不该被
+#: 一次手动收录降级或重置。
+PROMOTABLE_ON_MANUAL_ADD = ("candidate", "excluded")
+
+
 async def ensure_membership(
     session: AsyncSession,
     *,

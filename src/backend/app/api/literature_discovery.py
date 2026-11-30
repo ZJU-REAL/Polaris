@@ -569,7 +569,11 @@ async def promote_hits(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="SEARCH_RUN_NOT_FOUND")
     from app.models.paper import Paper, new_paper
     from app.services.dedup import pool_dedup_key
-    from app.services.libraries import ensure_membership, find_pool_paper
+    from app.services.libraries import (
+        PROMOTABLE_ON_MANUAL_ADD,
+        ensure_membership,
+        find_pool_paper,
+    )
     from app.services.paper_assets import create_or_reuse_asset, storage_path_for_blob
     from app.services.paper_enrich import SUMMARIZE_BATCH_MAX, launch_paper_enrichment
 
@@ -628,14 +632,21 @@ async def promote_hits(
             rationale = "; ".join(str(reason) for reason in reasons if str(reason).strip())
         else:
             rationale = scores.get("reason") or scores.get("rationale")
-        membership, _ = await ensure_membership(
+        # 用户亲手挑进来的 = 人工纳入（included），与按 DOI / arXiv 手动添加同一口径。
+        # 以前存成 candidate：候选是「任务找到、还没打分」的论文，论文列表和计数都不算，
+        # 于是界面说「已加入 2 篇」，论文却哪儿都看不到。打分、解读照常由下面的补全做，
+        # 分低也不会把它踢出去（score_added_paper_best_effort 不改 status）。
+        membership, created = await ensure_membership(
             session,
             library_id=library.id,
             paper_id=paper.id,
-            status="candidate",
+            status="included",
             relevance_score=scores.get("relevance"),
             relevance_reason=rationale,
         )
+        if not created and membership.status in PROMOTABLE_ON_MANUAL_ADD:
+            membership.status = "included"
+            membership.trash_reason = None
         cache = await session.scalar(
             select(LiteratureOaCache).where(LiteratureOaCache.hit_id == hit.id)
         )

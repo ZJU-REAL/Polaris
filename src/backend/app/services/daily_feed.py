@@ -50,7 +50,11 @@ from app.services import owner_settings, paper_wiki, user_library, vector_search
 from app.services import projects as projects_service
 from app.services import topic_shelf as shelf_service
 from app.services.dedup import pool_dedup_key
-from app.services.libraries import ensure_membership, find_pool_paper
+from app.services.libraries import (
+    PROMOTABLE_ON_MANUAL_ADD,
+    ensure_membership,
+    find_pool_paper,
+)
 from app.services.literature import get_arxiv_client
 from app.services.literature import sources as literature_sources
 from app.services.paper_import import _parse_iso
@@ -1432,9 +1436,8 @@ async def compile_entry_wiki(
 # ---- 收录到各类库 ----
 
 
-#: 手动收录时可以被「提升」为 included 的既有状态。已经在库内的（scored/fetched/
-#: compiled/included）保持原样，不该被一次手动收录降级或重置。
-PROMOTABLE_ON_MANUAL_COLLECT = ("candidate", "excluded")
+#: 手动收录时可以被「提升」为 included 的既有状态（与其它手动添加入口同一份）。
+PROMOTABLE_ON_MANUAL_COLLECT = PROMOTABLE_ON_MANUAL_ADD
 
 
 async def entry_collections(
