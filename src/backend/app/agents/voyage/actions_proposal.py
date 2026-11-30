@@ -60,6 +60,7 @@ from app.services.libraries import (
 )
 from app.services.literature import get_openalex_client, get_s2_client
 from app.services.review import serialize_message
+from app.services.transliteration import looks_transliterated
 
 DEFAULT_DEEP_KNOBS: dict[str, Any] = {
     # 闸门默认不拦（#626）：想要目标确认断点得显式把 confirm_goal 传成 True
@@ -742,29 +743,6 @@ async def _grounding_context(ctx: ActionContext) -> str:
     return "依据文献：\n" + "\n\n".join(parts) if parts else "依据文献：（无）"
 
 
-#: 一个汉语拼音音节（不带声调）。
-_PINYIN_SYLLABLE_RE = re.compile(
-    r"^(?:zh|ch|sh|[bpmfdtnlgkhjqxrzcsyw])?"
-    r"(?:iang|iong|uang|ueng|ang|eng|ing|ong|ian|iao|uai|uan|ai|ei|ao|ou|an|en|er|in|un|"
-    r"ia|ie|iu|ua|uo|ue|ui|a|o|e|i|u|v)$"
-)
-
-
-def looks_transliterated(title: str) -> bool:
-    """标题是不是一串拼音（中文标题被书目库音译成了拉丁字母）。
-
-    实测一份真实方案的外部文献只有一条，标题是「dan bai zhi jie gou fen xi zhi bei jian
-    ding yu wei liang ce xu」——一份 2000 年生物多样性馆藏的中文旧文，书目库只给了
-    拼音。它读不懂、也查不到原文，不能当证据。四个词以上、八成以上是拼音音节才算：
-    英文标题里碰巧是拼音的词（long、men、he）凑不到这个比例。
-    """
-    words = re.findall(r"[A-Za-z]+", title)
-    if len(words) < 4:
-        return False
-    pinyin = sum(1 for w in words if _PINYIN_SYLLABLE_RE.match(w.lower()))
-    return pinyin >= 0.8 * len(words)
-
-
 EXTERNAL_RELEVANCE_SYSTEM = """\
 POLARIS_PROPOSAL_EXTERNAL_RELEVANCE
 你判断外部检索到的文献与一个研究目标是否直接相关。输入 JSON：goal（研究任务与核心
@@ -1086,7 +1064,7 @@ async def proposal_novelty_check(ctx: ActionContext, params: dict[str, Any]) -> 
         return _self_check(False, f"novelty 判定不合法：{_why_not(e)}")
     judged: dict[str, Any] = {
         "verdict": out.verdict,
-        "comparisons": [c.model_dump() for c in out.comparisons if c.title],
+        "comparisons": _comparisons_with_real_titles(out.comparisons, internal + external),
         "reason": out.reason,
     }
 
@@ -1114,6 +1092,28 @@ async def proposal_novelty_check(ctx: ActionContext, params: dict[str, Any]) -> 
         "similar_titles": [s.get("title") for s in internal + external][:10],
     }
     return _self_check(False, "DUPLICATE: " + (judged["reason"] or "与已有工作高度重合"))
+
+
+def _comparisons_with_real_titles(
+    comparisons: list[NoveltyComparisonOut], similar: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """新颖性对比里的标题是模型写的：照抄清单里的原文才留着。
+
+    外部检索结果在进清单前已经去掉了拼音音译的标题（:func:`_external_search`），但
+    模型写对比时仍可能把清单里的中文标题音译成拼音（提示词要求照抄，不保证做到）——
+    那样一串拼音就原样进了方案的「新颖性」一节。音译出来、又对不上清单里任何一条的
+    对比项不要；对得上的（清单里本来就是这么写的）照留。
+    """
+    known = {str(row.get("title") or "").strip().casefold() for row in similar}
+    out: list[dict[str, Any]] = []
+    for comparison in comparisons:
+        title = comparison.title.strip()
+        if not title:
+            continue
+        if looks_transliterated(title) and title.casefold() not in known:
+            continue
+        out.append(comparison.model_dump())
+    return out
 
 
 def _render_novelty(novelty: dict[str, Any]) -> str:

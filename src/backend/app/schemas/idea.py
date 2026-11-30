@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # 阶段0 方向发散的信号源（docs/task-system.md §7（原 api-idea2.md §1））
 FORGE_SIGNALS = ("survey_gap", "concept_holes", "limitations", "trends")
@@ -143,6 +143,31 @@ class IdeaDetail(IdeaRead):
     goal: dict[str, Any] | None  # 结构化研究目标（docs/task-system.md §7（原 api-idea2.md §3））
     evidence: list[dict[str, Any]] | None  # [{paper_id?, title, url?, why, source}]
     seed_idea: SeedIdeaBrief | None  # 深化来源草案
+
+    @field_validator("evidence")
+    @classmethod
+    def _drop_transliterated_external(
+        cls, value: list[dict[str, Any]] | None
+    ) -> list[dict[str, Any]] | None:
+        """标题是拼音音译的外部文献不列出来。
+
+        新方案在检索时就去掉了它们（actions_proposal._external_search）；这里管的是
+        那之前写下的方案——它们的依据里还存着这种条目，界面会把一串拼音列成「支持」。
+        只看外部来源：库内论文的标题是用户自己的库里的，照原样显示。
+        """
+        if not value:
+            return value
+        from app.services.transliteration import looks_transliterated
+
+        return [
+            item
+            for item in value
+            if not (
+                isinstance(item, dict)
+                and item.get("source") == "external"
+                and looks_transliterated(str(item.get("title") or ""))
+            )
+        ]
 
 
 class IdeaUpdate(BaseModel):
