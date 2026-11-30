@@ -67,6 +67,7 @@ from app.schemas.note import NotebookPage, NoteWithPaper
 from app.schemas.paper import (
     ConceptRead,
     ConceptRelinkResult,
+    ExtractionBackfillRead,
     PaperBatchIds,
     PaperChatRequest,
     PaperDetail,
@@ -1110,6 +1111,62 @@ async def relink_library_concepts(
         backfill=True,
     )
     return ConceptRelinkResult(**stats)
+
+
+@router.get(
+    "/libraries/{library_id}/extractions/backfill", response_model=ExtractionBackfillRead
+)
+async def get_library_extraction_backfill(
+    library_id: uuid.UUID,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(current_active_user),
+) -> ExtractionBackfillRead:
+    """本库方法卡 / 研究缺口还能补多少篇、有没有回填正在跑（空状态据此决定显示什么）。"""
+    from app.services.extraction import backfill as backfill_service
+
+    library = await _get_library(session, library_id)
+    pending, with_fulltext = await backfill_service.pending_papers(session, library)
+    task_id = backfill_service.running_task(library.id)
+    return ExtractionBackfillRead(
+        task_id=task_id,
+        running=task_id is not None,
+        pending=len(pending),
+        with_fulltext=with_fulltext,
+    )
+
+
+@router.post(
+    "/libraries/{library_id}/extractions/backfill",
+    response_model=ExtractionBackfillRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def backfill_library_extractions(
+    library_id: uuid.UUID,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(current_active_user),
+    redis: Redis = Depends(get_redis_dep),
+) -> ExtractionBackfillRead:
+    """从全文补抽本库的方法卡和研究缺口：后台任务，返回 task_id，进度走 paper-task SSE。
+
+    幂等：已抽过的论文跳过；同一个库已有回填在跑就返回那个任务。没有要抽的论文时
+    task_id 为空、不起任务。每篇每个 schema 一次模型调用，所以只在用户点了才跑——
+    调研 / 研究任务建库时不自动抽（见 services/extraction/backfill.py）。
+    """
+    from app.services.extraction import backfill as backfill_service
+
+    library = await _get_library(session, library_id)
+    pending, with_fulltext = await backfill_service.pending_papers(session, library)
+    launched = await backfill_service.launch_backfill(
+        session, library=library, user_id=user.id, redis=redis
+    )
+    if launched["task_id"] is None and pending:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="TASK_SERVICE_UNAVAILABLE")
+    return ExtractionBackfillRead(
+        task_id=launched["task_id"],
+        running=launched["task_id"] is not None,
+        pending=len(pending),
+        with_fulltext=with_fulltext,
+    )
 
 
 @router.post("/libraries/{library_id}/index/rebuild")

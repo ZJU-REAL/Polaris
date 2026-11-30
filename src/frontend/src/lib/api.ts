@@ -1732,6 +1732,26 @@ export type MethodSearchMode = 'same_purpose' | 'different_mechanism';
 
 /** 一张方法卡：method@1 抽取产物的五元组 + 检索时的双轴相似度。 */
 /** 方法卡上按 schema 声明抽到的一个字段。学科包换上的字段全在这里。 */
+/** 按库补抽方法卡与研究缺口（POST/GET /libraries/{id}/extractions/backfill）。 */
+export interface ExtractionBackfillRead {
+  /** 正在跑的回填任务；没有为 null */
+  task_id: string | null;
+  running: boolean;
+  /** 有全文、但还没抽过方法 / 缺口的库内论文数 */
+  pending: number;
+  /** 有全文的库内论文数 */
+  with_fulltext: number;
+}
+
+/** extraction_progress / done 事件的数字。 */
+export interface ExtractionBackfillProgress {
+  total: number;
+  done: number;
+  extracted: number;
+  skipped: number;
+  failed: number;
+}
+
 export interface MethodCardField {
   /** schema 里的字段名（machine id） */
   name: string;
@@ -4271,6 +4291,15 @@ export const api = {
     if (opts.mode) params.set('mode', opts.mode);
     if (opts.limit) params.set('limit', String(opts.limit));
     return request<SearchResult>(`/libraries/${id}/search?${params.toString()}`);
+  },
+
+  /** 本库方法卡 / 研究缺口还能从全文补多少篇、有没有回填正在跑。 */
+  getExtractionBackfill(id: string): Promise<ExtractionBackfillRead> {
+    return request<ExtractionBackfillRead>(`/libraries/${id}/extractions/backfill`);
+  },
+  /** 从全文补抽方法卡和研究缺口：后台任务，进度走 /paper-tasks/{task_id}/events。 */
+  startExtractionBackfill(id: string): Promise<ExtractionBackfillRead> {
+    return request<ExtractionBackfillRead>(`/libraries/${id}/extractions/backfill`, { method: 'POST' });
   },
 
   // —— 方法库（#663）：purpose–mechanism 双索引 ——

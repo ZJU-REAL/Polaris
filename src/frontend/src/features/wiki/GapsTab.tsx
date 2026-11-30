@@ -5,6 +5,7 @@ import { api, type GapKind, type LibraryGapEntry, type LibraryGapPair } from '..
 import { tr } from '../../lib/i18n';
 import { useIsCompact } from '../../lib/useBreakpoint';
 import { PaperRow } from '../shared/PaperRow';
+import { ExtractFromFullText } from './ExtractFromFullText';
 import { KnBack, KnInlineLink, KnQuietTabs } from './knowledgeParts';
 
 /* ============================================================
@@ -118,6 +119,7 @@ export function GapsTab({
             '有全文的论文会整理出没解决的问题和失败的尝试；这个文献库还没有整理过。',
             'Papers with full text get their unsolved problems and failed attempts drawn out. None have been yet.',
           )}
+          action={<ExtractFromFullText libraryId={libraryId} />}
         />
       </div>
     );

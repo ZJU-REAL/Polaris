@@ -7,6 +7,7 @@ import { tr } from '../../lib/i18n';
 import { useIsCompact } from '../../lib/useBreakpoint';
 import { PaperFact, PaperFacts } from '../shared/PaperDetail';
 import { PaperRow } from '../shared/PaperRow';
+import { ExtractFromFullText } from './ExtractFromFullText';
 import { KnBack, KnQuietTabs } from './knowledgeParts';
 
 /* ============================================================
@@ -155,6 +156,7 @@ export function MethodsTab({
             '有全文的论文会整理出目标、做法和数据集；这个文献库还没有整理过。',
             'Papers with full text get their goal, approach and datasets drawn out. None have been yet.',
           )}
+          action={<ExtractFromFullText libraryId={libraryId} />}
         />
       </div>
     );

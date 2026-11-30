@@ -406,6 +406,20 @@ class ConceptDetail(ConceptRead):
     related: list[ConceptRelatedRead] = []
 
 
+class ExtractionBackfillRead(BaseModel):
+    """按库补抽方法卡与研究缺口（/libraries/{id}/extractions/backfill）。
+
+    - ``task_id``：正在跑的回填任务（进度走 /paper-tasks/{task_id}/events）；没有为空。
+    - ``pending``：有全文、但方法卡或缺口台账还没抽的库内论文数（0 = 没有可补的）。
+    - ``with_fulltext``：有全文的库内论文数（0 = 先得拿到全文）。
+    """
+
+    task_id: str | None = None
+    running: bool = False
+    pending: int = 0
+    with_fulltext: int = 0
+
+
 class ConceptRelinkResult(BaseModel):
     """全库概念补建结果（POST /projects/{id}/concepts/relink）。"""
 
