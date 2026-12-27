@@ -13,6 +13,7 @@ import zipfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse, Response, StreamingResponse
@@ -539,10 +540,17 @@ async def download_experiment_code_file(
         if rel not in snapshot:
             raise HTTPException(status.HTTP_404_NOT_FOUND, detail="FILE_NOT_FOUND")
         data = snapshot[rel].encode("utf-8")
+    # 与 Starlette FileResponse 一致，避免将中文文件名直接写入 Latin-1 响应头。
+    name = posixpath.basename(rel)
+    encoded = quote(name, safe="")
+    if encoded == name:
+        disposition = f'attachment; filename="{name}"'
+    else:
+        disposition = f"attachment; filename*=UTF-8''{encoded}"
     return Response(
         data,
         media_type="application/octet-stream",
-        headers={"Content-Disposition": f'attachment; filename="{posixpath.basename(rel)}"'},
+        headers={"Content-Disposition": disposition},
     )
 
 

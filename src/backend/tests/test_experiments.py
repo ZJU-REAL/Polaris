@@ -1683,6 +1683,17 @@ async def test_code_archive_and_single_download(client, queue_stub, fake_ssh, bu
     assert 'filename="run.sh"' in resp.headers["content-disposition"]
     assert b"--smoke" in resp.content
 
+    path = "figures/图 100%.png"
+    fake_ssh.files[f"polaris_runs/{exp_id}/{path}"] = FAKE_PNG
+    resp = await client.get(
+        f"/api/experiments/{exp_id}/code/file/download", params={"path": path}, headers=headers
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-disposition"] == (
+        "attachment; filename*=UTF-8''%E5%9B%BE%20100%25.png"
+    )
+    assert resp.content == FAKE_PNG
+
     resp = await client.get(
         f"/api/experiments/{exp_id}/code/file/download",
         params={"path": "../evil"},
