@@ -243,8 +243,12 @@ is linked yet.
 ### Ideas and experiments
 
 `list_ideas` and `get_idea` (candidates, scores, Elo rating, the full research proposal) ·
-`list_experiments` and `get_experiment` (hypotheses, plan, per-round metrics, report, figures) ·
-`read_experiment_logs` (the training log tail of a given round).
+`list_experiments` (experiment IDs, idea titles, and statuses).
+
+`get_experiment` returns the experiment summary and a `runs` array ordered by `seq`. Each run
+includes `id`, `seq`, `status`, `exit_code`, and `metrics`. The array is empty before the first run.
+Pass a run's `id` as `run_id` to `read_experiment_logs` to read its log tail, or omit `run_id`
+to read the latest run's log.
 
 ### Writing
 
@@ -300,8 +304,8 @@ list_gates                          → then go approve it in the app
 **Write about an experiment without making numbers up**
 
 ```
-list_experiments → get_experiment experiment_id=…   → real metrics and figures
-read_experiment_logs experiment_id=…                → what actually happened in the run
+list_experiments → get_experiment experiment_id=…   → run IDs, statuses, and metrics
+read_experiment_logs experiment_id=… run_id=…       → what happened in that run
 get_fact_pack manuscript_id=…                       → the sanctioned facts for this paper
 ```
 

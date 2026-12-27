@@ -121,7 +121,7 @@ async def list_experiments(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
 
 @tool(
     "get_experiment",
-    description="取某个实验的详情，含假设、计划、各轮运行记录与指标",
+    description="取某个实验的详情，含各轮运行的 ID、序号、状态、退出码与指标",
     input_schema={
         "type": "object",
         "properties": {"experiment_id": {"type": "string", "description": "实验 uuid"}},
@@ -151,7 +151,13 @@ async def get_experiment(ctx: ToolContext, args: dict[str, Any]) -> dict[str, An
         if row is None:
             raise ValueError(f"范围内不存在该实验：{args.get('experiment_id')}")
         exp, idea_title = row
-        return experiments_service.to_read(exp, idea_title).model_dump(mode="json")
+        detail = experiments_service.to_read(exp, idea_title).model_dump(mode="json")
+        # 只返回核对指标和查日志所需的字段，避免把执行命令和本地日志路径发给客户端。
+        detail["runs"] = [
+            run.model_dump(mode="json", include={"id", "seq", "status", "exit_code", "metrics"})
+            for run in experiments_service.serialize_runs(exp)
+        ]
+        return detail
 
 
 @tool(

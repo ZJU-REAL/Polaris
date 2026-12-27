@@ -9,7 +9,9 @@ import json
 import uuid
 
 from app.core.db import get_sessionmaker
+from app.models.experiment import Experiment, ExperimentRun
 from app.models.gate import Gate
+from app.models.idea import Idea
 from app.models.voyage import VoyageRun
 from tests.conftest import add_paper
 
@@ -213,6 +215,59 @@ async def test_read_task_logs(client):
         {"project_id": project_id, "task_id": task_id, "level": "error"},
     )
     assert [row["message"] for row in errors["logs"]] == ["外部接口超时"]
+
+
+# ---- 实验 ----
+
+
+async def test_get_experiment_returns_runs_for_log_lookup(client, tmp_path):
+    project_id, headers = await _setup(client)
+    pid = uuid.UUID(project_id)
+    async with get_sessionmaker()() as session:
+        idea = Idea(project_id=pid, title="Test idea", content="Test")
+        session.add(idea)
+        await session.flush()
+        exp = Experiment(project_id=pid, idea_id=idea.id, status="running")
+        session.add(exp)
+        await session.commit()
+
+    args = {"project_id": project_id, "experiment_id": str(exp.id)}
+    assert (await _call(client, headers, "get_experiment", args))["runs"] == []
+
+    metrics = {"loss": [{"step": 1, "value": 0.5}, {"step": 2, "value": 0.0}]}
+    log = tmp_path / "first.log"
+    log.write_text("Training failed\n", encoding="utf-8")
+    first = ExperimentRun(
+        experiment_id=exp.id,
+        seq=1,
+        command="train",
+        status="failed",
+        exit_code=1,
+        log_path=str(log),
+    )
+    second = ExperimentRun(
+        experiment_id=exp.id,
+        seq=2,
+        command="retry",
+        status="succeeded",
+        exit_code=0,
+        metrics=metrics,
+    )
+    async with get_sessionmaker()() as session:
+        session.add_all([second, first])  # 插入顺序与运行序号相反
+        await session.commit()
+
+    detail = await _call(client, headers, "get_experiment", args)
+    assert detail["id"] == str(exp.id)
+    assert detail["runs"] == [
+        {"id": str(first.id), "seq": 1, "status": "failed", "exit_code": 1, "metrics": None},
+        {"id": str(second.id), "seq": 2, "status": "succeeded", "exit_code": 0, "metrics": metrics},
+    ]
+    logs = await _call(
+        client, headers, "read_experiment_logs", {**args, "run_id": detail["runs"][0]["id"]}
+    )
+    assert logs["seq"] == 1
+    assert logs["lines"] == ["Training failed"]
 
 
 # ---- 文献库 ----
